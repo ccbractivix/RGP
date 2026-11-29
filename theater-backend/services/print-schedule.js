@@ -5,13 +5,20 @@ const { getRange, getClosures, buildDays, formatTime } = require('./schedule-dat
 
 const PRINT_KEY = 'print_schedule_pdf';
 
-function currentWeek(now = new Date()) {
+function defaultRange(now = new Date()) {
   const today = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-  const monday = new Date(today + 'T12:00:00Z');
-  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
-  const sunday = new Date(monday);
-  sunday.setUTCDate(sunday.getUTCDate() + 6);
-  return { start: monday.toISOString().slice(0, 10), end: sunday.toISOString().slice(0, 10) };
+  const end = new Date(today + 'T12:00:00Z');
+  end.setUTCDate(end.getUTCDate() + 6);
+  return { start: today, end: end.toISOString().slice(0, 10) };
+}
+
+function validRange(start, end) {
+  function validDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
+    const date = new Date(value + 'T12:00:00Z');
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }
+  return validDate(start) && validDate(end) && start <= end;
 }
 
 function dateLabel(date) {
@@ -124,17 +131,17 @@ async function createPrintPdf(days, week, generatedAt = new Date()) {
   return finished;
 }
 
-async function generatePrintSchedule(now = new Date()) {
-  const week = currentWeek(now);
-  const [rows, closures] = await Promise.all([getRange(week.start, week.end), getClosures(week.start, week.end)]);
-  const days = buildDays(rows, closures, week.start, week.end, true);
-  const pdf = await createPrintPdf(days, week, now);
+async function generatePrintSchedule(now = new Date(), range = defaultRange(now)) {
+  if (!validRange(range.start, range.end)) throw new RangeError('Invalid print schedule date range');
+  const [rows, closures] = await Promise.all([getRange(range.start, range.end), getClosures(range.start, range.end)]);
+  const days = buildDays(rows, closures, range.start, range.end, true);
+  const pdf = await createPrintPdf(days, range, now);
   // Save only after successful rendering so failures leave the previous version intact.
   await db.query(
     'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
     [PRINT_KEY, pdf.toString('base64')]
   );
-  return { weekStart: week.start, weekEnd: week.end, url: '/api/schedule/print' };
+  return { weekStart: range.start, weekEnd: range.end, url: '/api/schedule/print' };
 }
 
-module.exports = { currentWeek, createPrintPdf, generatePrintSchedule, PRINT_KEY };
+module.exports = { defaultRange, validRange, createPrintPdf, generatePrintSchedule, PRINT_KEY };

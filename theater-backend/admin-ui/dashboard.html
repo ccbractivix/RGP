@@ -148,6 +148,17 @@
       border-color: var(--gold);
     }
 
+    .print-range {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 0.4rem 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
     /* ── Main area ── */
     .main {
       display: flex;
@@ -549,12 +560,19 @@
     <div class="header-title">🎬 Schedule Builder</div>
     <div class="header-actions">
       <button class="btn btn-gold" id="btn-update-now">⚡ Update Now</button>
-      <button class="btn" id="btn-update-print" title="Publish this week's Monday-Sunday print schedule, regardless of the week selected below">Update Print Schedule</button>
-      <a class="btn" href="/api/schedule/print" target="_blank" rel="noopener">View Current Print Schedule</a>
       <a class="btn" href="/admin-ui/library.html">📚 Library</a>
       <button class="btn btn-danger" id="btn-logout">⏻ Logout</button>
     </div>
   </header>
+
+  <form class="print-range" id="print-range">
+    <label for="print-start">Print schedule from</label>
+    <input type="date" id="print-start" class="week-picker-input" required />
+    <label for="print-end">through</label>
+    <input type="date" id="print-end" class="week-picker-input" required />
+    <button class="btn" id="btn-update-print" type="submit">Update Print Schedule</button>
+    <a class="btn" href="/api/schedule/print" target="_blank" rel="noopener">View Current Print Schedule</a>
+  </form>
 
   <!-- Week nav -->
   <div class="week-nav">
@@ -1357,12 +1375,21 @@
         .catch(err => { if (err.message !== 'Unauthorized') showToast('Error', 'error'); });
     });
 
-    document.getElementById('btn-update-print').addEventListener('click', async (event) => {
-      const button = event.currentTarget;
+    document.getElementById('print-range').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const startDate = document.getElementById('print-start').value;
+      const endDate = document.getElementById('print-end').value;
+      if (endDate < startDate) {
+        showToast('The end date must be on or after the start date.', 'error');
+        return;
+      }
+      const button = document.getElementById('btn-update-print');
       button.disabled = true;
       button.textContent = 'Updating Print Schedule...';
       try {
-        const res = await apiFetch('/admin/print-schedule', { method: 'POST' });
+        const res = await apiFetch('/admin/print-schedule', {
+          method: 'POST', body: JSON.stringify({ startDate, endDate }),
+        });
         if (res.status === 401) return;
         const result = await res.json();
         if (!res.ok) throw new Error(result.error || 'Failed to update print schedule');
@@ -1403,7 +1430,18 @@
     window.removeClosure   = removeClosure;
 
     /* ── Boot ── */
-    document.addEventListener('DOMContentLoaded', initWeek);
+    document.addEventListener('DOMContentLoaded', () => {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(new Date());
+      const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+      const today = `${values.year}-${values.month}-${values.day}`;
+      const end = new Date(today + 'T12:00:00Z');
+      end.setUTCDate(end.getUTCDate() + 6);
+      document.getElementById('print-start').value = today;
+      document.getElementById('print-end').value = end.toISOString().slice(0, 10);
+      initWeek();
+    });
   })();
   </script>
 </body>

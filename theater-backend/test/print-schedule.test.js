@@ -7,7 +7,7 @@ const { inflateSync } = require('node:zlib');
 // Keep tests isolated from the production PostgreSQL pool and its migrations.
 const db = { query: async () => { throw new Error('Unexpected database query'); } };
 require.cache[require.resolve('../db/db')] = { exports: db };
-const { currentWeek, createPrintPdf, generatePrintSchedule, PRINT_KEY } = require('../services/print-schedule');
+const { defaultRange, createPrintPdf, generatePrintSchedule, PRINT_KEY } = require('../services/print-schedule');
 const { buildDays } = require('../services/schedule-data');
 const api = require('../routes/api');
 const admin = require('../routes/admin');
@@ -39,16 +39,16 @@ function pdfText(pdf) {
   }).join('\n');
 }
 
-test('current week uses resort local time across Mondays, Sundays, DST and year boundaries', () => {
+test('default range starts today in resort local time and spans seven days across DST and year boundaries', () => {
   for (const [instant, start, end] of [
-    ['2026-11-16T04:59:00Z', '2026-11-09', '2026-11-15'],
+    ['2026-11-16T04:59:00Z', '2026-11-15', '2026-11-21'],
     ['2026-11-16T05:00:00Z', '2026-11-16', '2026-11-22'],
-    ['2026-11-22T22:00:00Z', '2026-11-16', '2026-11-22'],
-    ['2026-03-09T03:59:00Z', '2026-03-02', '2026-03-08'],
+    ['2026-11-22T22:00:00Z', '2026-11-22', '2026-11-28'],
+    ['2026-03-09T03:59:00Z', '2026-03-08', '2026-03-14'],
     ['2026-03-09T04:00:00Z', '2026-03-09', '2026-03-15'],
-    ['2027-01-01T12:00:00Z', '2026-12-28', '2027-01-03'],
+    ['2026-12-29T12:00:00Z', '2026-12-29', '2027-01-04'],
   ]) {
-    assert.deepEqual(currentWeek(new Date(instant)), { start, end });
+    assert.deepEqual(defaultRange(new Date(instant)), { start, end });
   }
 });
 
@@ -153,6 +153,71 @@ test('publishing persists overflow pages and a database failure leaves previous 
   fail = true;
   await assert.rejects(generatePrintSchedule(now), /Database unavailable/);
   assert.equal(saved, previous);
+});
+
+test('publishing uses the selected inclusive range for shows, closures and the saved PDF', async () => {
+  const range = { start: '2026-12-30', end: '2027-01-01' };
+  const queries = [];
+  let saved;
+  db.query = async (sql, params) => {
+    queries.push({ sql, params });
+    if (sql.startsWith('INSERT INTO settings')) {
+      saved = Buffer.from(params[1], 'base64');
+      return { rows: [] };
+    }
+    if (sql.includes('JOIN library')) return { rows: [movie(range.start, { title: 'Selected Movie' })] };
+    return { rows: [{ date: range.end, type: 'maintenance' }] };
+  };
+  const result = await generatePrintSchedule(now, range);
+  assert.deepEqual(result, { weekStart: range.start, weekEnd: range.end, url: '/api/schedule/print' });
+  assert.deepEqual(queries.slice(0, 2).map(query => query.params), [[range.start, range.end], [range.start, range.end]]);
+  const text = pdfText(saved);
+  for (const expected of ['December 30, 2026 - January 1, 2027', 'Selected Movie',
+    'Wednesday, Dec 30', 'Thursday, Dec 31', 'Friday, Jan 1', 'Closed for Maintenance']) {
+    assert.ok(text.includes(expected), `Missing ${expected}`);
+  }
+});
+
+test('authenticated print endpoint rejects invalid ranges without replacing the PDF', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = { authed: true }; next(); });
+  app.use('/admin', admin);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/admin/print-schedule`;
+  let queries = [];
+  db.query = async (sql, params) => {
+    queries.push({ sql, params });
+    return { rows: [] };
+  };
+  try {
+    for (const body of [
+      { startDate: '2026-12-01' },
+      { startDate: '', endDate: '2026-12-01' },
+      { startDate: '2026-02-29', endDate: '2026-03-01' },
+      { startDate: '0000-01-01', endDate: '2026-03-01' },
+      { startDate: '2026-12-02', endDate: '2026-12-01' },
+    ]) {
+      const response = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400, JSON.stringify(body));
+      assert.match((await response.json()).error, /valid start and end dates/);
+    }
+    assert.equal(queries.length, 0);
+    const body = { startDate: '2026-12-31', endDate: '2026-12-31' };
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ok: true, weekStart: body.startDate, weekEnd: body.endDate, url: '/api/schedule/print',
+    });
+    assert.deepEqual(queries.slice(0, 2).map(query => query.params), [[body.startDate, body.endDate], [body.startDate, body.endDate]]);
+  } finally {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
 });
 
 test('HTTP endpoints require admin auth, explain unpublished PDFs, and serve exact stored bytes', async () => {
