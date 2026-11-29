@@ -4,7 +4,7 @@ const axios   = require('axios');
 const db      = require('../db/db');
 const { runNightlyJobs } = require('../services/scheduler');
 const { generateSlide }  = require('../services/slides');
-const { generatePrintSchedule } = require('../services/print-schedule');
+const { generatePrintSchedule, validRange } = require('../services/print-schedule');
 const router = express.Router();
 
 function requireAuth(req, res, next) {
@@ -44,9 +44,15 @@ router.post('/cron/nightly', async (req, res) => {
 // All routes below require auth
 router.use(requireAuth);
 
-router.post('/print-schedule', async (_req, res) => {
+router.post('/print-schedule', async (req, res) => {
+  const { startDate, endDate } = req.body || {};
+  const hasRange = startDate !== undefined || endDate !== undefined;
+  if (hasRange && !validRange(startDate, endDate)) {
+    return res.status(400).json({ error: 'Choose valid start and end dates, with the end date on or after the start date.' });
+  }
   try {
-    return res.json({ ok: true, ...await generatePrintSchedule() });
+    const range = hasRange ? { start: startDate, end: endDate } : undefined;
+    return res.json({ ok: true, ...await generatePrintSchedule(new Date(), range) });
   } catch (e) {
     console.error('[print-schedule] Generation failed:', e);
     return res.status(500).json({ error: 'Failed to update the print schedule. The previous version has been kept.' });
