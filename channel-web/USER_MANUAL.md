@@ -105,6 +105,11 @@ Here's the absolute fastest path from "I have nothing" to "a TV is showing a sli
 
 The **player** is a web page that runs on each TV. It loads a channel configuration from the backend, then uses invisible iframes to cycle through content pages with a smooth crossfade effect. Each content page (theater schedule, launch tracker, amenity status) is a self-contained web page that fetches its own data independently.
 
+When a Go4launch Special Event Card is published, a matching slide is automatically
+appended to the building-1, building-2, and building-3 player lineups for 12 seconds.
+It is not shown in the editable playlist. Hiding the card removes it on the next
+player lineup refresh (up to five minutes); event edits are reflected automatically.
+
 ---
 
 ## 4. Setting Up the Backend
@@ -128,6 +133,7 @@ Set these on your hosting platform:
 | `CORS_ORIGIN` | Optional | Extra allowed origins (comma-separated) | `https://example.com` |
 | `AMENITIES_API_URL` | Optional | Amenities backend URL for lightning polling | `https://amenities-web.onrender.com/api/status` |
 | `CELEBRATIONS_API_URL` | Optional | Celebrations backend base URL for forced cabana celebrations; defaults to the hosted celebrations backend | `https://celebrations-backend-ul37.onrender.com` |
+| `GO4LAUNCH_API_URL` | Optional | Go4launch backend base URL for automatic special-event slides | `https://go4launch-backend.onrender.com` |
 | `PORT` | Optional | Server port (default: 3003) | `3003` |
 | `NODE_ENV` | Optional | Set to `production` for SSL connections | `production` |
 
