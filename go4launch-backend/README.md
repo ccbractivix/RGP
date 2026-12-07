@@ -76,7 +76,9 @@ location, a plain-text description with paragraph breaks, and a JPG, PNG, or
 WebP image up to 8 MB are optional. Check **Display this special event** and
 select **Save Special Event** to publish it. Uncheck and save to hide it without
 losing the saved content or image. It stays on the homepage until hidden and
-has no detail or archive page.
+has no detail or archive page. While published, it also appears automatically
+as a 12-second slide on the building-1, building-2, and building-3 TV channels;
+players refresh their lineups every five minutes.
 
 ## Gallery hall automation
 

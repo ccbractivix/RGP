@@ -9,6 +9,7 @@ const {
   recordHeartbeat,
 } = require('../services/channels');
 const { isLightningActive } = require('../services/lightning');
+const { addSpecialEventSlide } = require('../services/go4launch');
 
 const router = express.Router();
 
@@ -22,7 +23,7 @@ router.get('/channels/:id', async (req, res) => {
       getChannelSlides(req.params.id),
       getCabanaCelebrationSlides(req.params.id),
     ]);
-    const slides = [...configuredSlides];
+    const slides = await addSpecialEventSlide(req.params.id, configuredSlides);
     for (const slide of celebrationSlides) {
       if (!slides.some(s => s.slide_url === slide.slide_url)) {
         slides.push({ ...slide, display_order: slides.length + 1 });
