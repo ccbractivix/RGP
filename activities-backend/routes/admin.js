@@ -9,6 +9,43 @@ const IMAGES_DIR = path.join(__dirname, '..', '..', 'static', 'images');
 
 const VENUES = ['Water Slide','Main Pool Deck','Main Lobby','Caribe Room','Sports Courts','Tiki Bar','Arcade','Movie Theater','Apollo Room'];
 
+function normalizeActivityDetails(details) {
+  if (details == null) return null;
+  if (typeof details !== 'object' || Array.isArray(details)) return false;
+
+  const name = typeof details.name === 'string' ? details.name.trim() : '';
+  const venue = typeof details.venue === 'string' ? details.venue.trim() : '';
+  if (typeof details.duration_min !== 'number' && typeof details.duration_min !== 'string') return false;
+  const duration = Number(details.duration_min);
+  if (details.price != null && details.price !== '' &&
+      typeof details.price !== 'number' && typeof details.price !== 'string') return false;
+  const price = details.price === '' || details.price == null ? null : Number(details.price);
+  if (!name || !venue || !Number.isInteger(duration) || duration <= 0 ||
+      duration > 2147483647 ||
+      (price !== null && (!Number.isFinite(price) || price < 0 || price > 999999.99))) return false;
+
+  const optionalText = value => {
+    if (value == null) return null;
+    if (typeof value !== 'string') return false;
+    return value.trim() || null;
+  };
+  const infoLine1 = optionalText(details.info_line1);
+  const infoLine2 = optionalText(details.info_line2);
+  const image = optionalText(details.image);
+  if (infoLine1 === false || infoLine2 === false || image === false ||
+      (details.is_featured != null && typeof details.is_featured !== 'boolean')) return false;
+  return {
+    name,
+    venue,
+    duration_min: duration,
+    price,
+    info_line1: infoLine1,
+    info_line2: infoLine2,
+    image,
+    is_featured: details.is_featured === true,
+  };
+}
+
 // Operator codes for the activities-web/admin.html cancel/relocate UI
 function getOperatorCodes() {
   return (process.env.ACTIVITY_CODES || '').split(',').map(c => c.trim()).filter(Boolean);
@@ -83,7 +120,16 @@ router.get('/schedule/:weekStart', async (req, res) => {
     const endStr = end.toISOString().split('T')[0];
     const r = await db.query(
       `SELECT s.id, s.date, s.start_time, s.is_all_day, s.status, s.relocated_venue,
-              l.id AS library_id, l.name, l.duration_min, l.venue
+              s.activity_details,
+              l.id AS library_id,
+              CASE WHEN s.activity_details ? 'name' THEN s.activity_details->>'name' ELSE l.name END AS name,
+              CASE WHEN s.activity_details ? 'duration_min' THEN (s.activity_details->>'duration_min')::int ELSE l.duration_min END AS duration_min,
+              CASE WHEN s.activity_details ? 'venue' THEN s.activity_details->>'venue' ELSE l.venue END AS venue,
+              CASE WHEN s.activity_details ? 'price' THEN (s.activity_details->>'price')::numeric ELSE l.price END AS price,
+              CASE WHEN s.activity_details ? 'info_line1' THEN s.activity_details->>'info_line1' ELSE l.info_line1 END AS info_line1,
+              CASE WHEN s.activity_details ? 'info_line2' THEN s.activity_details->>'info_line2' ELSE l.info_line2 END AS info_line2,
+              CASE WHEN s.activity_details ? 'image' THEN s.activity_details->>'image' ELSE l.image END AS image,
+              CASE WHEN s.activity_details ? 'is_featured' THEN (s.activity_details->>'is_featured')::boolean ELSE l.is_featured END AS is_featured
        FROM activities_schedule s
        JOIN activities_library l ON l.id = s.library_id
        WHERE s.date >= $1 AND s.date <= $2
@@ -107,6 +153,12 @@ router.get('/schedule/:weekStart', async (req, res) => {
           is_all_day:     !!row.is_all_day,
           duration_min:   row.duration_min,
           venue:          row.venue,
+          price:          row.price,
+          info_line1:     row.info_line1,
+          info_line2:     row.info_line2,
+          image:          row.image,
+          is_featured:    !!row.is_featured,
+          activity_details: row.activity_details,
           status:         row.status,
           relocated_venue: row.relocated_venue || null,
         });
@@ -121,19 +173,54 @@ router.get('/schedule/:weekStart', async (req, res) => {
 router.post('/schedule/day', async (req, res) => {
   const { date, activities } = req.body;
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Invalid date' });
+  if (!Array.isArray(activities)) return res.status(400).json({ error: 'Activities must be an array' });
+  const normalized = [];
+  for (const activity of activities) {
+    if (!activity.library_id) return res.status(400).json({ error: 'Activity is required' });
+    const isAllDay = !!activity.is_all_day;
+    if (!isAllDay && !/^([01]\d|2[0-3]):[0-5]\d$/.test(activity.start_time || '')) {
+      return res.status(400).json({ error: 'A valid time (HH:MM) is required' });
+    }
+    const details = normalizeActivityDetails(activity.activity_details);
+    if (details === false) return res.status(400).json({ error: 'Invalid activity details' });
+    normalized.push({ ...activity, isAllDay, details });
+  }
+
   const client = await db.connect();
   try {
     await client.query('BEGIN');
-    await client.query('DELETE FROM activities_schedule WHERE date = $1', [date]);
-    if (Array.isArray(activities)) {
-      for (const a of activities) {
-        if (!a.library_id) continue;
-        const isAllDay = !!a.is_all_day;
-        if (!isAllDay && !a.start_time) continue;
+    const retainedIds = normalized.filter(a => a.id).map(a => a.id);
+    await client.query(
+      'DELETE FROM activities_schedule WHERE date = $1 AND NOT (id = ANY($2::uuid[]))',
+      [date, retainedIds]
+    );
+    for (const a of normalized) {
+      const time = a.isAllDay ? null : a.start_time;
+      const details = a.details === null ? null : JSON.stringify(a.details);
+      if (a.id) {
+        const updated = await client.query(
+          `UPDATE activities_schedule
+             SET start_time = $1, is_all_day = $2, library_id = $3, activity_details = $4::jsonb,
+                 status = CASE
+                   WHEN status = 'relocated' AND $5 IS NOT NULL AND relocated_venue IS DISTINCT FROM $5 THEN 'scheduled'
+                   ELSE status
+                 END,
+                 relocated_venue = CASE
+                   WHEN status = 'relocated' AND $5 IS NOT NULL AND relocated_venue IS DISTINCT FROM $5 THEN NULL
+                   ELSE relocated_venue
+                 END
+           WHERE id = $6 AND date = $7`,
+          [time, a.isAllDay, a.library_id, details, a.details && a.details.venue, a.id, date]
+        );
+        if (updated.rowCount === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: 'Schedule entry not found' });
+        }
+      } else {
         await client.query(
-          `INSERT INTO activities_schedule (date, start_time, library_id, is_all_day)
-           VALUES ($1, $2, $3, $4)`,
-          [date, isAllDay ? null : a.start_time, a.library_id, isAllDay]
+          `INSERT INTO activities_schedule (date, start_time, library_id, is_all_day, activity_details)
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [date, time, a.library_id, a.isAllDay, details]
         );
       }
     }
@@ -141,6 +228,9 @@ router.post('/schedule/day', async (req, res) => {
     return res.json({ ok: true });
   } catch (e) {
     await client.query('ROLLBACK');
+    if (e && e.code === '23505') {
+      return res.status(409).json({ error: 'Another activity is already scheduled at that time' });
+    }
     return res.status(500).json({ error: 'Failed to save' });
   } finally { client.release(); }
 });
@@ -159,7 +249,7 @@ router.post('/schedule/copy-week', async (req, res) => {
   try {
     await client.query('BEGIN');
     const src = await client.query(
-      `SELECT date, start_time, library_id, is_all_day FROM activities_schedule WHERE date >= $1 AND date <= $2`,
+      `SELECT date, start_time, library_id, is_all_day, activity_details FROM activities_schedule WHERE date >= $1 AND date <= $2`,
       [fromWeekStart, fromEndStr]
     );
 
@@ -174,6 +264,7 @@ router.post('/schedule/copy-week', async (req, res) => {
         start_time: row.start_time,
         library_id: row.library_id,
         is_all_day: !!row.is_all_day,
+        activity_details: row.activity_details,
       };
     });
 
@@ -205,9 +296,9 @@ router.post('/schedule/copy-week', async (req, res) => {
       if (existSet.has(key)) continue;
       try {
         await client.query(
-          `INSERT INTO activities_schedule (date, start_time, library_id, is_all_day)
-           VALUES ($1, $2, $3, $4)`,
-          [row.date, row.is_all_day ? null : row.start_time, row.library_id, row.is_all_day]
+          `INSERT INTO activities_schedule (date, start_time, library_id, is_all_day, activity_details)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [row.date, row.is_all_day ? null : row.start_time, row.library_id, row.is_all_day, row.activity_details]
         );
         copied++;
         existSet.add(key); // prevent re-insert if same row appears twice in source

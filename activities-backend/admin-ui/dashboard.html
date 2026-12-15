@@ -227,6 +227,39 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="modal-edit-activity">
+    <div class="modal-card" style="max-width:560px">
+      <div class="modal-header">
+        <div class="modal-title">Edit Scheduled Activity</div>
+        <button class="modal-close" onclick="closeActivityEditModal()">✕</button>
+      </div>
+      <div class="modal-body" style="max-height:70vh;overflow-y:auto">
+        <div class="form-row"><label>Activity Name</label><input class="form-control" id="edit-name" required /></div>
+        <div class="form-row"><label>Location</label><input class="form-control" id="edit-venue" required /></div>
+        <div class="form-row">
+          <label style="display:flex;align-items:center;gap:0.5rem;text-transform:none;letter-spacing:normal;font-size:0.82rem;font-weight:500;cursor:pointer">
+            <input type="checkbox" id="edit-all-day" style="accent-color:var(--gold);width:14px;height:14px" onchange="toggleEditAllDayField()"> All Day
+          </label>
+        </div>
+        <div class="form-row" id="edit-time-row"><label>Start Time</label><input type="time" class="form-control" id="edit-time" /></div>
+        <div class="form-row"><label>Duration (minutes)</label><input type="number" class="form-control" id="edit-duration" min="1" required /></div>
+        <div class="form-row"><label>Price (optional)</label><input type="number" class="form-control" id="edit-price" min="0" step="0.01" /></div>
+        <div class="form-row"><label>Additional Info Line 1 (optional)</label><input class="form-control" id="edit-info1" /></div>
+        <div class="form-row"><label>Additional Info Line 2 (optional)</label><input class="form-control" id="edit-info2" /></div>
+        <div class="form-row"><label>Image filename (optional)</label><input class="form-control" id="edit-image" placeholder="activity-image.jpg" /></div>
+        <div class="form-row">
+          <label style="display:flex;align-items:center;gap:0.5rem;text-transform:none;letter-spacing:normal;font-size:0.82rem;font-weight:500;cursor:pointer">
+            <input type="checkbox" id="edit-featured" style="accent-color:var(--gold);width:14px;height:14px"> Featured in schedule
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeActivityEditModal()">Cancel</button>
+        <button class="btn btn-gold" onclick="saveActivityEdit()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -245,6 +278,7 @@
     var selectedDay      = null;
     var addFormOpen      = false;
     var relocatingEntryId = null;
+    var editingActivityRef = null;
 
     var DAY_NAMES  = ['MON','TUE','WED','THU','FRI','SAT','SUN'];
     var DAY_LABELS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
@@ -400,6 +434,7 @@
           if (a.status==='relocated') timelineHtml += '<div class="timeline-status relocated">📍 Moved → '+esc(a.relocated_venue||'')+'</div>';
           timelineHtml += '</div>';
           timelineHtml += '<div class="timeline-actions">';
+          timelineHtml += '<button class="btn btn-sm" title="Edit activity details" onclick="openActivityEditModal('+selectedDay+','+realIdx+')">✎</button>';
           if (a.id) {
             if (a.status==='scheduled') {
               timelineHtml += '<button class="btn btn-sm" style="color:var(--red);border-color:rgba(224,85,85,0.4)" title="Cancel activity" onclick="cancelActivity(\''+a.id+'\')">⛔</button>';
@@ -445,6 +480,87 @@
 
     window.toggleAddForm = function() { addFormOpen = !addFormOpen; renderEditor(); };
 
+    window.openActivityEditModal = function(dayIndex, activityIndex) {
+      var activity = weekData[dayIndex].activities[activityIndex];
+      var lib = libraryData.find(function(l){return l.id===activity.library_id;}) || {};
+      if (!activity.activity_details && (activity.name || lib.name)) {
+        activity.name = activity.name || lib.name;
+        activity.venue = activity.venue || lib.venue;
+        activity.duration_min = activity.duration_min || lib.duration_min;
+        activity.price = activity.price != null ? activity.price : lib.price;
+        activity.info_line1 = activity.info_line1 || lib.info_line1;
+        activity.info_line2 = activity.info_line2 || lib.info_line2;
+        activity.image = activity.image || lib.image;
+        activity.is_featured = activity.is_featured != null ? activity.is_featured : lib.is_featured;
+      }
+      editingActivityRef = { dayIndex: dayIndex, activityIndex: activityIndex };
+      document.getElementById('edit-name').value = activity.name || '';
+      document.getElementById('edit-venue').value = activity.relocated_venue || activity.venue || '';
+      document.getElementById('edit-all-day').checked = !!activity.is_all_day;
+      document.getElementById('edit-time').value = activity.start_time || '';
+      document.getElementById('edit-time-row').style.display = activity.is_all_day ? 'none' : '';
+      document.getElementById('edit-duration').value = activity.duration_min || 60;
+      document.getElementById('edit-price').value = activity.price == null ? '' : activity.price;
+      document.getElementById('edit-info1').value = activity.info_line1 || '';
+      document.getElementById('edit-info2').value = activity.info_line2 || '';
+      document.getElementById('edit-image').value = activity.image || '';
+      document.getElementById('edit-featured').checked = !!activity.is_featured;
+      document.getElementById('modal-edit-activity').classList.add('open');
+    };
+
+    window.closeActivityEditModal = function() {
+      document.getElementById('modal-edit-activity').classList.remove('open');
+      editingActivityRef = null;
+    };
+
+    window.toggleEditAllDayField = function() {
+      var allDay = document.getElementById('edit-all-day').checked;
+      document.getElementById('edit-time-row').style.display = allDay ? 'none' : '';
+    };
+
+    window.saveActivityEdit = function() {
+      if (!editingActivityRef) return;
+      var allDay = document.getElementById('edit-all-day').checked;
+      var time = document.getElementById('edit-time').value;
+      var duration = Number(document.getElementById('edit-duration').value);
+      var priceValue = document.getElementById('edit-price').value;
+      var price = priceValue === '' ? null : Number(priceValue);
+      var name = document.getElementById('edit-name').value.trim();
+      var venue = document.getElementById('edit-venue').value.trim();
+      if (!name || !venue || !Number.isInteger(duration) || duration <= 0 ||
+          (!allDay && !time) || (price !== null && (!Number.isFinite(price) || price < 0))) {
+        showToast('Enter a name, location, valid duration and time. Price must be zero or more.', 'error');
+        return;
+      }
+      var day = weekData[editingActivityRef.dayIndex];
+      var activity = day.activities[editingActivityRef.activityIndex];
+      activity.start_time = allDay ? null : time;
+      activity.is_all_day = allDay;
+      activity.name = name;
+      activity.venue = venue;
+      activity.duration_min = duration;
+      activity.price = price;
+      activity.info_line1 = document.getElementById('edit-info1').value.trim() || null;
+      activity.info_line2 = document.getElementById('edit-info2').value.trim() || null;
+      activity.image = document.getElementById('edit-image').value.trim() || null;
+      activity.is_featured = document.getElementById('edit-featured').checked;
+      activity.activity_details = {
+        name: activity.name,
+        venue: activity.venue,
+        duration_min: activity.duration_min,
+        price: activity.price,
+        info_line1: activity.info_line1,
+        info_line2: activity.info_line2,
+        image: activity.image,
+        is_featured: activity.is_featured
+      };
+      var dayIndex = editingActivityRef.dayIndex;
+      closeActivityEditModal();
+      renderGrid();
+      if (selectedDay === dayIndex) renderEditor();
+      showToast('Changes ready. Save Day to apply them.', 'success');
+    };
+
     window.toggleAllDayField = function() {
       var chk = document.getElementById('chk-allday');
       var row = document.getElementById('time-row');
@@ -460,7 +576,22 @@
       var lib = libraryData.find(function(l){return l.id===actId;});
       if (!lib) return;
       var day = weekData[selectedDay];
-      day.activities.push({ library_id: actId, name: lib.name, venue: lib.venue, start_time: allDay ? null : time, is_all_day: !!allDay, status: 'scheduled', relocated_venue: null });
+      day.activities.push({
+        library_id: actId,
+        name: lib.name,
+        venue: lib.venue,
+        duration_min: lib.duration_min,
+        price: lib.price,
+        info_line1: lib.info_line1,
+        info_line2: lib.info_line2,
+        image: lib.image,
+        is_featured: lib.is_featured,
+        start_time: allDay ? null : time,
+        is_all_day: !!allDay,
+        status: 'scheduled',
+        relocated_venue: null,
+        activity_details: null
+      });
       addFormOpen = false;
       renderGrid(); renderEditor();
     };
@@ -476,7 +607,13 @@
       var day = weekData[selectedDay];
       var r = await apiFetch('/admin/schedule/day', {
         method: 'POST',
-        body: JSON.stringify({ date: day.date, activities: day.activities.map(function(a){return {library_id:a.library_id,start_time:a.is_all_day?null:a.start_time,is_all_day:!!a.is_all_day};}) })
+        body: JSON.stringify({ date: day.date, activities: day.activities.map(function(a){return {
+          id:a.id,
+          library_id:a.library_id,
+          start_time:a.is_all_day?null:a.start_time,
+          is_all_day:!!a.is_all_day,
+          activity_details:a.activity_details || null
+        };}) })
       });
       var d = await r.json();
       if (!r.ok) { showToast(d.error||'Save failed.','error'); return; }

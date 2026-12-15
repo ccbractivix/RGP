@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS activities_schedule (
                      CHECK (status IN ('scheduled', 'canceled', 'relocated', 'rescheduled')),
   relocated_venue  TEXT,
   original_start_time TIME,
-  is_all_day       BOOLEAN NOT NULL DEFAULT false
+  is_all_day       BOOLEAN NOT NULL DEFAULT false,
+  activity_details JSONB
 );
 
 -- Prevent scheduling the same activity twice at the same time

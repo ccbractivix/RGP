@@ -44,6 +44,7 @@ const pool = new Pool({
     await pool.query(`ALTER TABLE activities_schedule ALTER COLUMN start_time DROP NOT NULL`).catch(() => {});
     await pool.query(`ALTER TABLE activities_schedule ADD COLUMN IF NOT EXISTS is_all_day BOOLEAN NOT NULL DEFAULT false`);
     await pool.query(`ALTER TABLE activities_schedule ADD COLUMN IF NOT EXISTS original_start_time TIME`);
+    await pool.query(`ALTER TABLE activities_schedule ADD COLUMN IF NOT EXISTS activity_details JSONB`);
     // Allow the 'rescheduled' status on databases created before it existed
     await pool.query(`ALTER TABLE activities_schedule DROP CONSTRAINT IF EXISTS activities_schedule_status_check`).catch(() => {});
     await pool.query(`ALTER TABLE activities_schedule ADD CONSTRAINT activities_schedule_status_check CHECK (status IN ('scheduled', 'canceled', 'relocated', 'rescheduled'))`).catch(() => {});
