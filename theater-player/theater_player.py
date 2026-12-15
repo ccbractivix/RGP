@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Autonomous VLC playback agent for the RGP theater schedule."""
+"""Scheduled local VLC playback for the theater."""
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import logging
+import os
 import re
 import signal
 import subprocess
@@ -14,66 +16,107 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
-from urllib.error import URLError
 from urllib.request import urlopen
-
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:  # pragma: no cover - Monterey Python 3 normally has zoneinfo.
-    ZoneInfo = None
+from zoneinfo import ZoneInfo
 
 
 IMDB_RE = re.compile(r"tt\d{7,8}", re.IGNORECASE)
 
 
 def load_config(path: Path) -> Dict[str, Any]:
-    with path.open("r", encoding="utf-8") as f:
+    with path.open(encoding="utf-8") as f:
         config = json.load(f)
-    config.setdefault("poll_seconds", 30)
+    config.setdefault("poll_seconds", 10)
+    config.setdefault("schedule_timeout_seconds", 5)
+    config.setdefault("schedule_max_age_seconds", 21600)
     config.setdefault("fullscreen", True)
-    config.setdefault("stop_at_end", True)
-    config.setdefault("take_control_of_vlc", True)
     config.setdefault("recursive_search", True)
     config.setdefault("media_extensions", [".mp4", ".m4v", ".mov", ".mkv"])
+    config.setdefault("state_file", str(path.resolve().parent / "player-state.json"))
+    if not 1 <= int(config["poll_seconds"]) <= 30:
+        raise ValueError("poll_seconds must be between 1 and 30")
+    if not 1 <= int(config["schedule_timeout_seconds"]) <= 30:
+        raise ValueError("schedule_timeout_seconds must be between 1 and 30")
+    if int(config["schedule_max_age_seconds"]) < 1:
+        raise ValueError("schedule_max_age_seconds must be positive")
     return config
 
 
 def setup_logging(config: Dict[str, Any]) -> None:
-    handlers = [logging.StreamHandler(sys.stdout)]
-    log_file = config.get("log_file")
-    if log_file:
-        Path(log_file).expanduser().parent.mkdir(parents=True, exist_ok=True)
-        handlers.append(logging.FileHandler(Path(log_file).expanduser(), encoding="utf-8"))
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        handlers=handlers,
-    )
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if config.get("log_file"):
+        path = Path(config["log_file"]).expanduser()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(path, encoding="utf-8"))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
 
 
-def fetch_json(url: str, timeout: int = 15) -> Dict[str, Any]:
+def fetch_json(url: str, timeout: int = 5) -> Dict[str, Any]:
     with urlopen(url, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+        data = json.loads(response.read().decode("utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("shows"), list):
+        raise ValueError("Invalid playback schedule: expected an object with a shows array")
+    if not all(isinstance(show, dict) for show in data["shows"]):
+        raise ValueError("Invalid playback schedule: shows must be objects")
+    ZoneInfo(data.get("timezone") or "America/New_York")
+    return data
 
 
 def now_in_timezone(timezone_name: str) -> datetime:
-    if ZoneInfo:
-        return datetime.now(ZoneInfo(timezone_name))
-    return datetime.now().astimezone()
+    return datetime.now(ZoneInfo(timezone_name))
 
 
 def parse_show_time(show: Dict[str, Any], key: str, timezone_name: str) -> Optional[datetime]:
     value = show.get(key)
     if not show.get("date") or not value:
         return None
-    raw = f"{show['date']} {str(value)[:8]}"
     try:
-        dt = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
+        dt = datetime.strptime(f"{show['date']} {str(value)[:8]}", "%Y-%m-%d %H:%M:%S")
     except ValueError:
         return None
-    if ZoneInfo:
-        return dt.replace(tzinfo=ZoneInfo(timezone_name))
-    return dt.astimezone()
+    return dt.replace(tzinfo=ZoneInfo(timezone_name))
+
+
+def show_window(show: Dict[str, Any], timezone_name: str) -> Optional[tuple[datetime, datetime]]:
+    start = parse_show_time(show, "startTime", timezone_name)
+    if not start:
+        return None
+    # Runtime is elapsed time, not a wall-clock difference across a DST change.
+    try:
+        runtime = int(show.get("runtimeMin") or 0)
+    except (ValueError, TypeError):
+        runtime = 0
+    if runtime > 0:
+        end = datetime.fromtimestamp(start.timestamp() + runtime * 60, start.tzinfo)
+    else:
+        end = parse_show_time(show, "endTime", timezone_name)
+        if not end:
+            return None
+        if end <= start:
+            end += timedelta(days=1)
+    return start, end
+
+
+def eligible(show: Dict[str, Any]) -> bool:
+    return not show.get("blockedByClosure") and bool(IMDB_RE.fullmatch(str(show.get("libraryId", ""))))
+
+
+def show_key(show: Dict[str, Any]) -> str:
+    return f"{show.get('id', '')}|{show.get('date')}|{show.get('startTime')}|{show.get('libraryId')}"
+
+
+def active_show(schedule: Dict[str, Any], config: Dict[str, Any], now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    timezone_name = schedule.get("timezone") or "America/New_York"
+    current = now or now_in_timezone(timezone_name)
+    active = []
+    for show in schedule["shows"]:
+        window = show_window(show, timezone_name) if eligible(show) else None
+        if window and window[0].timestamp() <= current.timestamp() < window[1].timestamp():
+            active.append((window[0].timestamp(), show))
+    if not active:
+        return None
+    active.sort(key=lambda item: item[0], reverse=True)
+    return active[0][1]
 
 
 def candidate_files(movie_folder: Path, recursive: bool, extensions: Iterable[str]) -> Iterable[Path]:
@@ -85,15 +128,18 @@ def candidate_files(movie_folder: Path, recursive: bool, extensions: Iterable[st
 
 
 def find_movie_file(movie_folder: Path, imdb_id: str, config: Dict[str, Any]) -> Optional[Path]:
-    imdb_id = imdb_id.lower()
-    for path in candidate_files(
-        movie_folder,
-        bool(config.get("recursive_search", True)),
-        config.get("media_extensions", []),
-    ):
+    matches = []
+    for path in candidate_files(movie_folder, bool(config["recursive_search"]), config["media_extensions"]):
         match = IMDB_RE.search(path.name)
-        if match and match.group(0).lower() == imdb_id:
-            return path
+        if match and match.group(0).lower() == imdb_id.lower():
+            matches.append(path)
+    if len(matches) > 1:
+        raise ValueError(f"Multiple files match {imdb_id}: {', '.join(map(str, matches))}")
+    if matches:
+        with matches[0].open("rb") as f:
+            if not f.read(1):
+                raise ValueError(f"Movie file is empty: {matches[0]}")
+        return matches[0]
     return None
 
 
@@ -104,123 +150,259 @@ class VlcController:
 
     def stop(self) -> None:
         if self.process and self.process.poll() is None:
-            logging.info("Stopping VLC process")
             self.process.terminate()
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+                self.process.wait()
         self.process = None
-        if self.config.get("take_control_of_vlc"):
-            subprocess.run(
-                ["osascript", "-e", 'tell application "VLC" to quit'],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
 
-    def play(self, file_path: Path) -> None:
+    def play(self, file_path: Path, offset: int = 0) -> None:
         self.stop()
-        args = [str(Path(self.config["vlc_executable"]).expanduser())]
-        if self.config.get("fullscreen"):
+        args = [str(Path(self.config["vlc_executable"]).expanduser()), "--no-one-instance"]
+        if self.config["fullscreen"]:
             args.append("--fullscreen")
-        args.extend(["--play-and-exit", "--no-video-title-show", str(file_path)])
-        logging.info("Starting VLC: %s", file_path)
+        args.extend(["--play-and-exit", "--no-video-title-show", "--audio-language=en"])
+        if offset:
+            args.append(f"--start-time={offset}")
+        args.append(str(file_path))
+        logging.info("Starting VLC at %s seconds: %s", offset, file_path)
         self.process = subprocess.Popen(args)
 
 
-def active_show(schedule: Dict[str, Any], config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    timezone_name = schedule.get("timezone") or "America/New_York"
-    current = now_in_timezone(timezone_name)
-    active = []
-    for show in schedule.get("shows", []):
-        if show.get("blockedByClosure"):
+def read_state(path: Path) -> Dict[str, Any]:
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as f:
+        state = json.load(f)
+    if not isinstance(state, dict):
+        raise ValueError("Player state must be an object")
+    return state
+
+
+def write_state(path: Path, state: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8") as f:
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, path)
+
+
+def process_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def check_config(config: Dict[str, Any]) -> None:
+    folder = Path(config["movie_folder"]).expanduser()
+    vlc = Path(config["vlc_executable"]).expanduser()
+    if not folder.is_dir():
+        raise ValueError(f"Movie folder is not available: {folder}")
+    if not vlc.is_file() or not os.access(vlc, os.X_OK):
+        raise ValueError(f"VLC executable is not available: {vlc}")
+
+
+def check_readiness(config: Dict[str, Any]) -> int:
+    check_config(config)
+    schedule = fetch_json(config["schedule_url"], int(config["schedule_timeout_seconds"]))
+    now = now_in_timezone(schedule.get("timezone") or "America/New_York")
+    failures = 0
+    checked = 0
+    for show in schedule["shows"]:
+        if not eligible(show):
             continue
-        library_id = str(show.get("libraryId", ""))
-        if not IMDB_RE.fullmatch(library_id):
+        window = show_window(show, schedule.get("timezone") or "America/New_York")
+        if not window:
+            print(f"ERROR: Invalid show time or runtime: {show.get('title')}")
+            failures += 1
             continue
-        start = parse_show_time(show, "startTime", timezone_name)
-        end = parse_show_time(show, "endTime", timezone_name)
-        if not start:
+        if window[1].timestamp() <= now.timestamp():
             continue
-        if not end and show.get("runtimeMin"):
-            end = start + timedelta(minutes=int(show["runtimeMin"]))
-        if not end:
-            continue
-        if end <= start:
-            end = end + timedelta(days=1)
-        if start <= current < end:
-            active.append((start, show))
-    if not active:
-        return None
-    active.sort(key=lambda item: item[0], reverse=True)
-    return active[0][1]
+        checked += 1
+        try:
+            file_path = find_movie_file(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
+            if not file_path:
+                raise ValueError(f"No file for {show['libraryId']}")
+            print(f"OK: {show.get('date')} {show.get('startTime')} {show.get('title')}: {file_path}")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {show.get('title')}: {exc}")
+            failures += 1
+    print(f"Checked {checked} scheduled movies; {failures} errors.")
+    print("This check does not verify codecs, complete file integrity, display, or audio output.")
+    return 1 if failures else 0
 
 
 def run(config_path: Path) -> int:
     config = load_config(config_path)
     setup_logging(config)
+    state_path = Path(config["state_file"]).expanduser()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with state_path.with_name(state_path.name + ".lock").open("a") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another theater player is already running with this state file")
+        return run_locked(config, state_path)
 
-    movie_folder = Path(config["movie_folder"]).expanduser()
-    if not movie_folder.exists():
-        logging.error("Movie folder does not exist: %s", movie_folder)
-        return 2
 
+def run_locked(config: Dict[str, Any], state_path: Path) -> int:
+    check_config(config)
+    state = read_state(state_path)
     player = VlcController(config)
-    current_show_key = None
-    missing_logged = set()
+    orphan_pid = state.get("pid") if state.get("status") == "playing" else None
+    if not isinstance(orphan_pid, int) or orphan_pid <= 1 or not process_exists(orphan_pid):
+        orphan_pid = None
+    else:
+        logging.error("Previous VLC process %s still exists; waiting to avoid duplicate playback", orphan_pid)
+    current_key = None
+    retry_key = None
+    overlap_warned = None
+    current_started = 0.0
+    current_offset = 0
+    retries = 0
+    schedule: Optional[Dict[str, Any]] = None
+    last_success = 0.0
 
     def shutdown(_signum: int, _frame: Any) -> None:
         logging.info("Shutdown requested")
-        player.stop()
+        try:
+            if current_key and player.process and player.process.poll() is None:
+                write_state(state_path, {
+                    "key": current_key, "status": "playing",
+                    "offset": current_offset + max(0, int(time.monotonic() - current_started)),
+                    "pid": player.process.pid,
+                })
+        except OSError:
+            logging.exception("Could not save playback position during shutdown")
+        finally:
+            player.stop()
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-
     logging.info("Theater player started")
     while True:
         try:
-            schedule = fetch_json(config["schedule_url"])
-            show = active_show(schedule, config)
+            try:
+                schedule = fetch_json(config["schedule_url"], int(config["schedule_timeout_seconds"]))
+                last_success = time.monotonic()
+            except (OSError, ValueError, KeyError) as exc:
+                logging.warning("Schedule check failed: %s", exc)
+            if orphan_pid:
+                if process_exists(orphan_pid):
+                    time.sleep(int(config["poll_seconds"]))
+                    continue
+                logging.warning("Previous VLC process exited; its showing requires manual review")
+                state = {"key": state.get("key"), "status": "failed"}
+                write_state(state_path, state)
+                orphan_pid = None
+            if player.process and player.process.poll() is not None:
+                result = player.process.returncode
+                player.process = None
+                if result == 0:
+                    logging.info("VLC finished %s", current_key)
+                    state = {"key": current_key, "status": "completed"}
+                    write_state(state_path, state)
+                    current_key = None
+                    retries = 0
+                else:
+                    logging.error("VLC exited unexpectedly with status %s", result)
+                    if retries >= 2:
+                        logging.error("Playback recovery exhausted for %s", current_key)
+                        state = {"key": current_key, "status": "failed"}
+                        write_state(state_path, state)
+                        current_key = None
+                    else:
+                        retries += 1
+                        current_offset += max(0, int(time.monotonic() - current_started))
+                        state = {"key": current_key, "status": "playing", "offset": current_offset}
+                        write_state(state_path, state)
+                        current_key = None
+            if not schedule or time.monotonic() - last_success > int(config["schedule_max_age_seconds"]):
+                logging.warning("No fresh schedule available; not starting another movie")
+                time.sleep(int(config["poll_seconds"]))
+                continue
+            # Do not cut an ongoing movie because the published runtime is short.
+            if player.process:
+                present = any(show_key(s) == current_key and eligible(s) for s in schedule["shows"])
+                if not present:
+                    logging.warning("Playing show was removed or closed; stopping playback")
+                    player.stop()
+                    state = {"key": current_key, "status": "cancelled"}
+                    write_state(state_path, state)
+                    current_key = None
+                else:
+                    overlapping = active_show(schedule, config)
+                    if overlapping and show_key(overlapping) != current_key:
+                        overlap_key = show_key(overlapping)
+                        if overlap_warned != overlap_key:
+                            logging.warning("Scheduled show %s is waiting for current playback to finish", overlap_key)
+                            overlap_warned = overlap_key
+                    state = {
+                        "key": current_key, "status": "playing",
+                        "offset": current_offset + max(0, int(time.monotonic() - current_started)),
+                        "pid": player.process.pid,
+                    }
+                    write_state(state_path, state)
+                    time.sleep(int(config["poll_seconds"]))
+                    continue
+            show = None
+            if state.get("status") == "playing":
+                timezone_name = schedule.get("timezone") or "America/New_York"
+                now = time.time()
+                for candidate in schedule["shows"]:
+                    window = show_window(candidate, timezone_name) if eligible(candidate) else None
+                    if (show_key(candidate) == state.get("key") and window
+                            and window[0].timestamp() <= now < window[1].timestamp() + 7200):
+                        show = candidate
+                        break
             if not show:
-                if current_show_key and config.get("stop_at_end"):
-                    player.stop()
-                    current_show_key = None
-                time.sleep(int(config["poll_seconds"]))
-                continue
-
-            show_key = f"{show.get('date')} {show.get('startTime')} {show.get('libraryId')}"
-            if show_key == current_show_key:
-                time.sleep(int(config["poll_seconds"]))
-                continue
-
-            imdb_id = str(show["libraryId"])
-            file_path = find_movie_file(movie_folder, imdb_id, config)
-            if not file_path:
-                if show_key not in missing_logged:
-                    logging.error("No local file found for %s — %s", imdb_id, show.get("title", "Untitled"))
-                    missing_logged.add(show_key)
-                if current_show_key and config.get("stop_at_end"):
-                    player.stop()
-                    current_show_key = None
-                time.sleep(int(config["poll_seconds"]))
-                continue
-
-            player.play(file_path)
-            current_show_key = show_key
-        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
-            logging.warning("Schedule check failed: %s", exc)
+                show = active_show(schedule, config)
+            if show:
+                key = show_key(show)
+                if key != state.get("key") or state.get("status") == "playing":
+                    if retry_key != key:
+                        retries = 0
+                        retry_key = key
+                    window = show_window(show, schedule.get("timezone") or "America/New_York")
+                    assert window is not None
+                    elapsed = max(0, int(time.time() - window[0].timestamp()))
+                    offset = elapsed if elapsed > 30 else 0
+                    if key == state.get("key") and state.get("status") == "playing":
+                        offset = max(0, int(state["offset"]))
+                    file_path = find_movie_file(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
+                    if not file_path:
+                        raise ValueError(f"No local file found for {show['libraryId']} - {show.get('title')}")
+                    player.play(file_path, offset)
+                    current_key = key
+                    current_started = time.monotonic()
+                    current_offset = offset
+                    state = {"key": key, "status": "playing", "offset": offset, "pid": player.process.pid}
+                    write_state(state_path, state)
         except Exception:
-            logging.exception("Unexpected player error")
+            logging.exception("Player cycle failed")
         time.sleep(int(config["poll_seconds"]))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="RGP Theater VLC playback agent")
     parser.add_argument("--config", default="config.json", help="Path to config JSON")
+    parser.add_argument("--check", action="store_true", help="Check scheduled files without starting playback")
     args = parser.parse_args()
-    return run(Path(args.config).expanduser())
+    try:
+        path = Path(args.config).expanduser()
+        return check_readiness(load_config(path)) if args.check else run(path)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
