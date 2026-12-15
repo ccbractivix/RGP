@@ -61,8 +61,15 @@ function buildDays(rows, startDate, endDate) {
 async function getRange(startDate, endDate) {
   const r = await db.query(
     `SELECT s.id, s.date, s.start_time, s.original_start_time, s.is_all_day, s.status, s.relocated_venue,
-            l.id AS library_id, l.name, l.price, l.duration_min, l.venue,
-            l.info_line1, l.info_line2, l.image, l.is_featured
+          l.id AS library_id,
+          CASE WHEN s.activity_details ? 'name' THEN s.activity_details->>'name' ELSE l.name END AS name,
+          CASE WHEN s.activity_details ? 'price' THEN (s.activity_details->>'price')::numeric ELSE l.price END AS price,
+          CASE WHEN s.activity_details ? 'duration_min' THEN (s.activity_details->>'duration_min')::int ELSE l.duration_min END AS duration_min,
+          CASE WHEN s.activity_details ? 'venue' THEN s.activity_details->>'venue' ELSE l.venue END AS venue,
+          CASE WHEN s.activity_details ? 'info_line1' THEN s.activity_details->>'info_line1' ELSE l.info_line1 END AS info_line1,
+          CASE WHEN s.activity_details ? 'info_line2' THEN s.activity_details->>'info_line2' ELSE l.info_line2 END AS info_line2,
+          CASE WHEN s.activity_details ? 'image' THEN s.activity_details->>'image' ELSE l.image END AS image,
+          CASE WHEN s.activity_details ? 'is_featured' THEN (s.activity_details->>'is_featured')::boolean ELSE l.is_featured END AS is_featured
      FROM activities_schedule s
      JOIN activities_library l ON l.id = s.library_id
      WHERE s.date >= $1 AND s.date <= $2
