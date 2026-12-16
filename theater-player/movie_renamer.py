@@ -51,29 +51,63 @@ class RenamerApp:
         self.preview = StringVar(value="Choose a file and enter an IMDb ID.")
 
         root.title("RGP Theater Movie Renamer")
-        root.geometry("720x280")
+        root.geometry("760x360")
+        root.minsize(700, 340)
+        root.configure(background="#f2f2f2")
 
         self.row("Movie file", self.file_path, self.choose_file)
         self.row("IMDb ID", self.imdb_id, self.lookup)
         self.row("Title", self.title, None)
         self.row("Year", self.year, None)
 
-        preview_frame = Frame(root, padx=12, pady=8)
+        preview_frame = Frame(root, padx=12, pady=12, background="#f2f2f2")
         preview_frame.pack(fill=BOTH)
-        Label(preview_frame, textvariable=self.preview, justify=LEFT, wraplength=680).pack(anchor="w")
+        Label(
+            preview_frame,
+            textvariable=self.preview,
+            justify=LEFT,
+            wraplength=720,
+            anchor="w",
+            foreground="#222222",
+            background="#f2f2f2",
+        ).pack(anchor="w", fill="x")
 
-        actions = Frame(root, padx=12, pady=8)
+        actions = Frame(root, padx=12, pady=12, background="#f2f2f2")
         actions.pack(fill=BOTH)
-        Button(actions, text="Preview Name", command=self.update_preview).pack(side=LEFT)
-        Button(actions, text="Rename File", command=self.rename_file).pack(side=RIGHT)
+        Button(actions, text="Preview Name", command=self.update_preview, padx=10, pady=5).pack(side=LEFT)
+        Button(actions, text="Rename File", command=self.rename_file, padx=10, pady=5).pack(side=RIGHT)
 
     def row(self, label: str, value: StringVar, command) -> None:
-        frame = Frame(self.root, padx=12, pady=6)
+        frame = Frame(self.root, padx=12, pady=7, background="#f2f2f2")
         frame.pack(fill=BOTH)
-        Label(frame, text=label, width=12, anchor="w").pack(side=LEFT)
-        Entry(frame, textvariable=value).pack(side=LEFT, expand=True, fill=BOTH)
+        Label(
+            frame,
+            text=label,
+            width=12,
+            anchor="w",
+            foreground="#222222",
+            background="#f2f2f2",
+        ).pack(side=LEFT)
+        Entry(
+            frame,
+            textvariable=value,
+            foreground="#111111",
+            background="#ffffff",
+            insertbackground="#111111",
+            relief="solid",
+            borderwidth=1,
+            highlightthickness=1,
+            highlightbackground="#999999",
+            highlightcolor="#3978c5",
+        ).pack(side=LEFT, expand=True, fill=BOTH, ipady=5)
         if command:
-            Button(frame, text="Choose" if label == "Movie file" else "Look Up", command=command).pack(side=RIGHT, padx=(8, 0))
+            Button(
+                frame,
+                text="Choose" if label == "Movie file" else "Look Up",
+                command=command,
+                padx=10,
+                pady=5,
+            ).pack(side=RIGHT, padx=(8, 0))
 
     def choose_file(self) -> None:
         initial = self.config.get("movie_folder") or str(Path.home())
