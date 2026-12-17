@@ -160,7 +160,7 @@ class VlcController:
 
     def play(self, file_path: Path, offset: int = 0) -> None:
         self.stop()
-        args = [str(Path(self.config["vlc_executable"]).expanduser()), "--no-one-instance"]
+        args = [str(Path(self.config["vlc_executable"]).expanduser())]
         if self.config["fullscreen"]:
             args.append("--fullscreen")
         args.extend(["--play-and-exit", "--no-video-title-show", "--audio-language=en"])

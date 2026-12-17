@@ -74,13 +74,13 @@ class PlayerTests(unittest.TestCase):
                 self.assertEqual(player.check_readiness(config), 1)
             self.assertIn("No file", output.getvalue())
 
-    def test_vlc_uses_independent_instance_and_resume_offset(self):
+    def test_vlc_uses_mac_compatible_options_and_resume_offset(self):
         config = {"vlc_executable": "/Applications/VLC.app/Contents/MacOS/VLC", "fullscreen": True}
         with patch.object(player.subprocess, "Popen") as popen:
             controller = player.VlcController(config)
             controller.play(Path("/movies/movie.mkv"), 90)
         args = popen.call_args.args[0]
-        self.assertIn("--no-one-instance", args)
+        self.assertNotIn("--no-one-instance", args)
         self.assertIn("--start-time=90", args)
         self.assertIn("--audio-language=en", args)
 
@@ -250,7 +250,8 @@ class PlayerTests(unittest.TestCase):
                 (folder / "[tt1234567] movie.mkv").write_bytes(b"video")
                 fake_vlc = folder / "vlc"
                 fake_vlc.write_text(
-                    f"#!{sys.executable}\nimport pathlib, time\n"
+                    f"#!{sys.executable}\nimport pathlib, sys, time\n"
+                    "if '--no-one-instance' in sys.argv:\n    sys.exit(1)\n"
                     f"pathlib.Path({str(marker)!r}).write_text('started')\n"
                     "time.sleep(60)\n"
                 )
