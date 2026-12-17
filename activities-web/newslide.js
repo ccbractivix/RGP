@@ -3,6 +3,7 @@
 
   var metaTag = document.querySelector('meta[name="api-url"]');
   var API_URL = (metaTag && metaTag.getAttribute('content')) || '/api/schedule';
+  var SETTINGS_URL = new URL('slide-settings', new URL(API_URL, window.location.href)).href;
   var REFRESH_MS = 300000;
   var RETRY_MS = 60000;
 
@@ -118,5 +119,23 @@
       });
   }
 
+  function fetchSlideSettings() {
+    fetch(SETTINGS_URL, { cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
+      .then(function (settings) {
+        if (typeof settings.poolPartyVisible !== 'boolean') throw new Error('Invalid slide settings');
+        document.getElementById('pool-party-frame').classList.toggle('is-hidden', !settings.poolPartyVisible);
+        setTimeout(fetchSlideSettings, REFRESH_MS);
+      })
+      .catch(function (error) {
+        console.error('[newslide] Slide settings refresh failed:', error);
+        setTimeout(fetchSlideSettings, RETRY_MS);
+      });
+  }
+
   document.addEventListener('DOMContentLoaded', fetchAndRender);
+  document.addEventListener('DOMContentLoaded', fetchSlideSettings);
 })();

@@ -109,6 +109,7 @@
       padding: 5.5% 5%;
       gap: 4%;
     }
+    .promo-bubble.is-hidden { visibility: hidden; }
 
     .promo-bubble-text {
       font-size: clamp(11px, 1.4vw, 28px);
@@ -497,7 +498,7 @@
       </section>
 
       <section id="promo-bubbles" aria-label="Upcoming activities highlights">
-        <article class="promo-bubble">
+        <article class="promo-bubble" id="pool-party-frame">
           <div class="promo-bubble-title accent">Pool Party</div>
           <img class="promo-bubble-image" src="../static/images/ACT-pool.jpg" alt="Pool Party">
           <div class="promo-bubble-detail">Thursday 3 PM</div>

@@ -1,9 +1,20 @@
 'use strict';
 const express = require('express');
 const db      = require('../db/db');
+const slideSettings = require('../db/slide-settings');
 const router  = express.Router();
 
 const VENUES = ['Water Slide','Main Pool Deck','Main Lobby','Caribe Room','Sports Courts','Tiki Bar','Arcade','Movie Theater','Apollo Room'];
+
+router.get('/slide-settings', async (_req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ poolPartyVisible: await slideSettings.getPoolPartyVisible() });
+  } catch (e) {
+    console.error('[slide-settings] Failed to load:', e);
+    return res.status(500).json({ error: 'Failed to load slide settings' });
+  }
+});
 
 function formatTime(t) {
   if (!t) return '';
