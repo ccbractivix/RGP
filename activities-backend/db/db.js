@@ -28,6 +28,12 @@ const pool = new Pool({
     `);
     await pool.query(`ALTER TABLE activities_library ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT false`);
     await pool.query(`
+      CREATE TABLE IF NOT EXISTS activities_slide_settings (
+        id                 BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+        pool_party_visible BOOLEAN NOT NULL DEFAULT true
+      )
+    `);
+    await pool.query(`
       CREATE TABLE IF NOT EXISTS activities_schedule (
         id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         date             DATE NOT NULL,

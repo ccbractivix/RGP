@@ -3,6 +3,7 @@ const express = require('express');
 const fs      = require('fs');
 const path    = require('path');
 const db      = require('../db/db');
+const slideSettings = require('../db/slide-settings');
 const router  = express.Router();
 
 const IMAGES_DIR = path.join(__dirname, '..', '..', 'static', 'images');
@@ -87,6 +88,19 @@ router.post('/logout', (req, res) => {
 
 // All routes below require auth
 router.use(requireAuth);
+
+router.patch('/slide-settings', async (req, res) => {
+  if (!req.body || typeof req.body.poolPartyVisible !== 'boolean') {
+    return res.status(400).json({ error: 'poolPartyVisible must be a boolean' });
+  }
+  try {
+    await slideSettings.setPoolPartyVisible(req.body.poolPartyVisible);
+    return res.json({ poolPartyVisible: req.body.poolPartyVisible });
+  } catch (e) {
+    console.error('[slide-settings] Failed to save:', e);
+    return res.status(500).json({ error: 'Failed to save slide settings' });
+  }
+});
 
 // ── Images: list available images ───────────────────────────────────────────
 // GET /admin/images

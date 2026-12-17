@@ -57,6 +57,8 @@
     }
     .week-nav .btn { padding: 0.3rem 0.7rem; font-size: 1rem; }
     #week-label { font-size: 0.875rem; font-weight: 600; color: var(--gold); min-width: 230px; text-align: center; }
+    .slide-setting { display: flex; align-items: center; gap: 0.4rem; cursor: pointer; white-space: nowrap; }
+    .slide-setting input { accent-color: var(--gold); }
 
     .main { display: flex; flex: 1; overflow: hidden; }
 
@@ -173,6 +175,7 @@
   <header class="header">
     <div class="header-title">🏄 Schedule Builder</div>
     <div class="header-actions">
+      <label class="slide-setting"><input type="checkbox" id="pool-party-visible" disabled /> Pool Party on slide</label>
       <a class="btn" href="/admin-ui/library.html">📚 Library</a>
       <button class="btn btn-danger" id="btn-logout">⏻ Logout</button>
     </div>
@@ -313,6 +316,37 @@
       t.classList.add('show'); clearTimeout(t._timer);
       t._timer = setTimeout(function() { t.classList.remove('show'); }, 3000);
     }
+
+    var poolPartyToggle = document.getElementById('pool-party-visible');
+    async function loadSlideSettings() {
+      try {
+        var response = await fetch('/api/slide-settings', { cache: 'no-store' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        var settings = await response.json();
+        if (typeof settings.poolPartyVisible !== 'boolean') throw new Error('Invalid slide settings');
+        poolPartyToggle.checked = settings.poolPartyVisible;
+        poolPartyToggle.disabled = false;
+      } catch (error) {
+        console.error('[slide-settings] Failed to load:', error);
+        showToast('Could not load Pool Party setting. Reload to try again.', 'error');
+      }
+    }
+    poolPartyToggle.addEventListener('change', async function() {
+      poolPartyToggle.disabled = true;
+      try {
+        var response = await apiFetch('/admin/slide-settings', {
+          method: 'PATCH',
+          body: JSON.stringify({ poolPartyVisible: poolPartyToggle.checked })
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        showToast('Pool Party slide setting saved', 'success');
+        poolPartyToggle.disabled = false;
+      } catch (error) {
+        console.error('[slide-settings] Failed to save:', error);
+        showToast('Could not save Pool Party setting. Refreshing its status.', 'error');
+        await loadSlideSettings();
+      }
+    });
     function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function pad2(n) { return String(n).padStart(2,'0'); }
     function dateToStr(d) { return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
@@ -702,6 +736,7 @@
       window.location.href = '/admin-ui/login.html';
     });
 
+    loadSlideSettings();
     initWeek();
   })();
   </script>

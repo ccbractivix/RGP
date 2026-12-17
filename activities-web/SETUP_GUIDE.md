@@ -208,9 +208,9 @@ Enter one of the codes you set in `ACTIVITY_CODES` (e.g. `1234`).
 
 ### activities-web/newslide.html — Branded Slide Layout
 
-- Uses `static/images/HICV_ACTIVIX_base.jpg` as a full-screen background.
-- Places today's schedule in the left-side layout box and the next 4 days in the lower-right box.
-- Uses the same schedule API as the guest web page and refreshes automatically every 5 minutes.
+- Shows today's schedule and activity highlights on a branded background.
+- In the Schedule Builder header, check or uncheck **Pool Party on slide** to show or hide the Pool Party frame. This does not change scheduled activities.
+- The slide refreshes its schedule and visibility setting every 5 minutes. Pool Party is visible by default.
 
 ---
 

@@ -29,3 +29,8 @@ CREATE TABLE IF NOT EXISTS activities_schedule (
 -- Prevent scheduling the same activity twice at the same time
 CREATE UNIQUE INDEX IF NOT EXISTS uq_schedule_timed   ON activities_schedule (date, library_id, start_time) WHERE is_all_day = false;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_schedule_allday  ON activities_schedule (date, library_id) WHERE is_all_day = true;
+
+CREATE TABLE IF NOT EXISTS activities_slide_settings (
+  id                 BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+  pool_party_visible BOOLEAN NOT NULL DEFAULT true
+);
