@@ -9,10 +9,12 @@ three-day trial.
 
 The player reads the theater-backend playback schedule and launches local
 movie files in VLC. It checks for missing, empty, unreadable, or duplicate
-matching files on request. It does **not** yet manage projector selection,
-trailers, remote controls, lightning alerts, backups, downloads, camera images,
-email, iMessage, power-on, or shutdown. The check does not inspect codecs or
-verify that sound and picture reach the audience.
+matching files on request, and supports a single-movie M3U with optional
+start/stop times as described in the operations manual. It does **not** yet
+manage projector selection, trailers, remote controls, lightning alerts,
+backups, downloads, camera images, email, iMessage, power-on, or shutdown. The
+check does not inspect codecs or verify that sound and picture reach the
+audience.
 
 The theater-backend change included with this version must be deployed before
 testing after-midnight playback: its playback endpoint needs to include the

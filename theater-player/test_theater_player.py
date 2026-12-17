@@ -78,11 +78,108 @@ class PlayerTests(unittest.TestCase):
         config = {"vlc_executable": "/Applications/VLC.app/Contents/MacOS/VLC", "fullscreen": True}
         with patch.object(player.subprocess, "Popen") as popen:
             controller = player.VlcController(config)
-            controller.play(Path("/movies/movie.mkv"), 90)
+            controller.play(player.PlaybackSource(media=Path("/movies/movie.mkv")), 90)
         args = popen.call_args.args[0]
         self.assertNotIn("--no-one-instance", args)
         self.assertIn("--start-time=90", args)
         self.assertIn("--audio-language=en", args)
+
+    def test_playlist_preferred_over_movies_and_relative_path_is_resolved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            movie_path = folder / "[tt1234567] Movie.mkv"
+            movie_path.write_bytes(b"video")
+            playlist = folder / "[tt1234567] Movie.m3u"
+            playlist.write_text(
+                "\ufeff#EXTM3U\n#EXTVLCOPT:start-time=12.5\n"
+                "#EXTVLCOPT:stop-time=2918.5\n[tt1234567] Movie.mkv\n",
+                encoding="utf-8",
+            )
+            config = {"recursive_search": True, "media_extensions": [".mkv"]}
+            source = player.find_playback_source(folder, "tt1234567", config)
+            self.assertEqual(source, player.PlaybackSource(movie_path, playlist, 12.5, 2918.5))
+            with patch.object(player.subprocess, "Popen") as popen:
+                player.VlcController({"vlc_executable": "/vlc", "fullscreen": True}).play(source, 90)
+            args = popen.call_args.args[0]
+            self.assertIn("--start-time=102.5", args)
+            self.assertIn("--stop-time=2918.5", args)
+            self.assertEqual(args[-1], str(movie_path))
+
+    def test_playlist_errors_do_not_fall_back_to_movie(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "[tt1234567] Movie.mkv").write_bytes(b"video")
+            playlist = folder / "[tt1234567] Movie.m3u"
+            config = {"recursive_search": True, "media_extensions": [".mkv"]}
+            for contents in [
+                "#EXTM3U\nmissing.mkv\n",
+                "#EXTM3U\n#EXTVLCOPT:stop-time=nan\n[tt1234567] Movie.mkv\n",
+                "#EXTM3U\n#EXTVLCOPT:stop-time=0\n[tt1234567] Movie.mkv\n",
+                "#EXTM3U\n#EXTVLCOPT:volume=100\n[tt1234567] Movie.mkv\n",
+                "#EXTM3U\n[tt1234567] Movie.mkv\n#EXTVLCOPT:stop-time=15\n",
+                "#EXTM3U\n[tt1234567] Movie.mkv\n[tt1234567] Movie.mkv\n",
+                "#EXTM3U\nhttps://example.com/movie.mkv\n",
+            ]:
+                with self.subTest(contents=contents):
+                    playlist.write_text(contents, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        player.find_playback_source(folder, "tt1234567", config)
+            playlist.write_text("#EXTM3U\n[tt1234567] Movie.mkv\n")
+            (folder / "[tt1234567] Movie.m3u8").write_text("#EXTM3U\n[tt1234567] Movie.mkv\n")
+            with self.assertRaisesRegex(ValueError, "Multiple playlists"):
+                player.find_playback_source(folder, "tt1234567", config)
+
+    def test_playlist_supports_absolute_paths_and_reports_selection_in_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            media = folder / "movie.mkv"
+            media.write_bytes(b"video")
+            playlist = folder / "[tt1234567] Movie.m3u"
+            playlist.write_text(f"#EXTM3U\n#EXTVLCOPT:stop-time=2918.5\n{media}\n")
+            config = {
+                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "schedule_url": "test", "schedule_timeout_seconds": 5,
+                "recursive_search": True, "media_extensions": [".mkv"],
+            }
+            schedule = {"timezone": "America/New_York", "shows": [movie(date="2099-12-15")]}
+            with patch.object(player, "fetch_json", return_value=schedule), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(player.check_readiness(config), 0)
+            self.assertIn(str(playlist), output.getvalue())
+            self.assertIn(str(media), output.getvalue())
+            self.assertIn("2918.5", output.getvalue())
+            playlist.write_text("#EXTM3U\nmissing.mkv\n")
+            with patch.object(player, "fetch_json", return_value=schedule), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(player.check_readiness(config), 1)
+            self.assertIn("Playlist movie not found", output.getvalue())
+
+    def test_late_start_after_playlist_end_marks_show_complete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "movie.mkv").write_bytes(b"video")
+            (folder / "[tt1234567] Movie.m3u").write_text(
+                "#EXTM3U\n#EXTVLCOPT:stop-time=40\nmovie.mkv\n"
+            )
+            config_path = folder / "config.json"
+            config_path.write_text(json.dumps({
+                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "poll_seconds": 1, "schedule_timeout_seconds": 1,
+            }))
+            show = movie(date="2026-12-15", startTime="15:00:00")
+            now = datetime(2026, 12, 15, 15, 1, tzinfo=TZ)
+            schedule = {"timezone": "America/New_York", "shows": [show]}
+            with (
+                patch.object(player, "fetch_json", return_value=schedule),
+                patch.object(player, "now_in_timezone", return_value=now),
+                patch.object(player.time, "time", return_value=now.timestamp()),
+                patch.object(player.time, "sleep", side_effect=SystemExit),
+                patch.object(player.signal, "signal"),
+                patch.object(player.VlcController, "play") as play,
+            ):
+                with self.assertRaises(SystemExit):
+                    player.run(config_path)
+                play.assert_not_called()
+            state = json.loads((folder / "player-state.json").read_text())
+            self.assertEqual(state["status"], "completed")
 
     def test_loop_does_not_cut_movie_at_scheduled_end(self):
         with tempfile.TemporaryDirectory() as directory:

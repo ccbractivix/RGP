@@ -7,12 +7,14 @@ import argparse
 import fcntl
 import json
 import logging
+import math
 import os
 import re
 import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
@@ -21,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 
 IMDB_RE = re.compile(r"tt\d{7,8}", re.IGNORECASE)
+PLAYLIST_EXTENSIONS = {".m3u", ".m3u8"}
 
 
 def load_config(path: Path) -> Dict[str, Any]:
@@ -129,7 +132,8 @@ def candidate_files(movie_folder: Path, recursive: bool, extensions: Iterable[st
 
 def find_movie_file(movie_folder: Path, imdb_id: str, config: Dict[str, Any]) -> Optional[Path]:
     matches = []
-    for path in candidate_files(movie_folder, bool(config["recursive_search"]), config["media_extensions"]):
+    movie_extensions = {ext.lower() for ext in config["media_extensions"]} - PLAYLIST_EXTENSIONS
+    for path in candidate_files(movie_folder, bool(config["recursive_search"]), movie_extensions):
         match = IMDB_RE.search(path.name)
         if match and match.group(0).lower() == imdb_id.lower():
             matches.append(path)
@@ -141,6 +145,76 @@ def find_movie_file(movie_folder: Path, imdb_id: str, config: Dict[str, Any]) ->
                 raise ValueError(f"Movie file is empty: {matches[0]}")
         return matches[0]
     return None
+
+
+@dataclass(frozen=True)
+class PlaybackSource:
+    media: Path
+    playlist: Optional[Path] = None
+    start: float = 0
+    stop: Optional[float] = None
+
+
+def parse_playlist(path: Path, extensions: Iterable[str]) -> PlaybackSource:
+    options: Dict[str, float] = {}
+    media = []
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#EXTVLCOPT:"):
+            if media:
+                raise ValueError(f"Playlist options must appear before the movie path: {path}")
+            option, separator, value = line[len("#EXTVLCOPT:"):].partition("=")
+            if not separator or option not in ("start-time", "stop-time") or option in options:
+                raise ValueError(f"Unsupported or duplicate playlist option in {path}: {line}")
+            try:
+                number = float(value)
+            except ValueError:
+                raise ValueError(f"Invalid playlist time in {path}: {line}") from None
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"Invalid playlist time in {path}: {line}")
+            options[option] = number
+        elif line == "#EXTM3U" or line.startswith("#EXTINF:"):
+            continue
+        elif line.startswith("#"):
+            raise ValueError(f"Unsupported playlist instruction in {path}: {line}")
+        else:
+            if "://" in line:
+                raise ValueError(f"Playlist media must be a local file path: {line}")
+            target = Path(line).expanduser()
+            if not target.is_absolute():
+                target = path.parent / target
+            media.append(target)
+    if len(media) != 1:
+        raise ValueError(f"Playlist must reference exactly one local movie: {path}")
+    target = media[0]
+    if target.suffix.lower() not in ({ext.lower() for ext in extensions} - PLAYLIST_EXTENSIONS):
+        raise ValueError(f"Unsupported playlist movie type: {target}")
+    if not target.is_file():
+        raise ValueError(f"Playlist movie not found: {target}")
+    with target.open("rb") as f:
+        if not f.read(1):
+            raise ValueError(f"Playlist movie is empty: {target}")
+    start = options.get("start-time", 0)
+    stop = options.get("stop-time")
+    if stop is not None and stop <= start:
+        raise ValueError(f"Playlist stop-time must be greater than start-time: {path}")
+    return PlaybackSource(media=target, playlist=path, start=start, stop=stop)
+
+
+def find_playback_source(movie_folder: Path, imdb_id: str, config: Dict[str, Any]) -> Optional[PlaybackSource]:
+    playlists = []
+    for path in candidate_files(movie_folder, bool(config["recursive_search"]), PLAYLIST_EXTENSIONS):
+        match = IMDB_RE.search(path.name)
+        if match and match.group(0).lower() == imdb_id.lower():
+            playlists.append(path)
+    if len(playlists) > 1:
+        raise ValueError(f"Multiple playlists match {imdb_id}: {', '.join(map(str, playlists))}")
+    if playlists:
+        return parse_playlist(playlists[0], config["media_extensions"])
+    movie = find_movie_file(movie_folder, imdb_id, config)
+    return PlaybackSource(media=movie) if movie else None
 
 
 class VlcController:
@@ -158,16 +232,20 @@ class VlcController:
                 self.process.wait()
         self.process = None
 
-    def play(self, file_path: Path, offset: int = 0) -> None:
+    def play(self, source: PlaybackSource, offset: int = 0) -> None:
         self.stop()
         args = [str(Path(self.config["vlc_executable"]).expanduser())]
         if self.config["fullscreen"]:
             args.append("--fullscreen")
         args.extend(["--play-and-exit", "--no-video-title-show", "--audio-language=en"])
-        if offset:
-            args.append(f"--start-time={offset}")
-        args.append(str(file_path))
-        logging.info("Starting VLC at %s seconds: %s", offset, file_path)
+        start = source.start + offset
+        if start:
+            args.append(f"--start-time={start}")
+        if source.stop is not None:
+            args.append(f"--stop-time={source.stop}")
+        args.append(str(source.media))
+        logging.info("Starting VLC at %s seconds: %s%s", start, source.media,
+                     f" (playlist: {source.playlist})" if source.playlist else "")
         self.process = subprocess.Popen(args)
 
 
@@ -228,10 +306,13 @@ def check_readiness(config: Dict[str, Any]) -> int:
             continue
         checked += 1
         try:
-            file_path = find_movie_file(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
-            if not file_path:
+            source = find_playback_source(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
+            if not source:
                 raise ValueError(f"No file for {show['libraryId']}")
-            print(f"OK: {show.get('date')} {show.get('startTime')} {show.get('title')}: {file_path}")
+            selection = str(source.media)
+            if source.playlist:
+                selection = f"{source.playlist} -> {source.media} (start={source.start}, stop={source.stop})"
+            print(f"OK: {show.get('date')} {show.get('startTime')} {show.get('title')}: {selection}")
         except (OSError, ValueError) as exc:
             print(f"ERROR: {show.get('title')}: {exc}")
             failures += 1
@@ -378,10 +459,16 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                     offset = elapsed if elapsed > 30 else 0
                     if key == state.get("key") and state.get("status") == "playing":
                         offset = max(0, int(state["offset"]))
-                    file_path = find_movie_file(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
-                    if not file_path:
+                    source = find_playback_source(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
+                    if not source:
                         raise ValueError(f"No local file found for {show['libraryId']} - {show.get('title')}")
-                    player.play(file_path, offset)
+                    if source.stop is not None and source.start + offset >= source.stop:
+                        logging.warning("Show %s is already beyond its playlist stop time", key)
+                        state = {"key": key, "status": "completed"}
+                        write_state(state_path, state)
+                        time.sleep(int(config["poll_seconds"]))
+                        continue
+                    player.play(source, offset)
                     current_key = key
                     current_started = time.monotonic()
                     current_offset = offset

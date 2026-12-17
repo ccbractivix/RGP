@@ -15,7 +15,8 @@ this folder for installation.
    ```
 
 3. Resolve missing, unreadable, empty, or duplicate file errors. Each scheduled
-   IMDb ID must match exactly one file in the library. The check covers the
+   IMDb ID must match exactly one playlist or, if there is no playlist, exactly
+   one movie file in the library. The check covers the
    current and upcoming movies in the playback endpoint's limited window, not
    the whole library. It is not a full file-integrity or codec test.
 4. Verify picture and sound using VLC and a representative test clip. Audio
@@ -34,6 +35,47 @@ When a show starts, VLC is asked to prefer English audio. VLC may still select
 an unexpected or mislabeled track; verify it manually. The player does not
 configure subtitles or select a specific screen or sound device. Between
 movies, the Mac desktop is visible.
+
+## Cutting credits short with an M3U
+
+For a movie with an existing library file, create a UTF-8 text file in the
+library with `.m3u` or `.m3u8` as its extension and the same IMDb ID in its
+name, for example `[tt1234567] Example.m3u`. A matching M3U takes precedence
+over direct movie files with that ID. Use exactly one playlist per ID.
+
+Example:
+
+```text
+#EXTM3U
+#EXTVLCOPT:start-time=0
+#EXTVLCOPT:stop-time=2918.5
+[tt1234567] Example.mkv
+```
+
+Times are **seconds from the beginning of the movie**, not its remaining time.
+Here, VLC should stop 48 minutes and 38.5 seconds into the movie. The movie
+path can be absolute or relative to the playlist file; update an old absolute
+path when moving the playlist to a different Mac. The actual movie file must
+exist and be readable. Do not include quotes around its path.
+
+This version supports one local movie and optional `start-time` and `stop-time`
+options before the movie path. It accepts `#EXTM3U` and `#EXTINF` metadata,
+but rejects other instructions, duplicate time options, multiple media entries,
+URLs, and a stop time at or before the start time. It does not silently fall
+back to the full movie if the playlist is invalid. The player validates the
+playlist and passes its supported times and movie file to VLC; it does not
+give the playlist itself to VLC. `--check` shows the selected playlist, movie,
+and times. The schedule and its published runtime are not automatically
+changed.
+
+For late starts or recovery, the player's elapsed offset is added to the
+playlist start time. If that position is already at or beyond the stop time,
+the show is marked completed without starting VLC. The existing approximate
+recovery limitations still apply.
+
+Before using a playlist for a real show, test it with the player and actual
+VLC on the theater Mac, especially the end point and subsequent showtime.
+The readiness check cannot confirm VLC honors the stop time.
 
 If playback starts more than 30 seconds after the scheduled start, the player
 seeks approximately to the schedule position. After a player restart or a
