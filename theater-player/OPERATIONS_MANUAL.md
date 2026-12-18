@@ -54,14 +54,15 @@ Example:
 
 Times are **seconds from the beginning of the movie**, not its remaining time.
 Here, VLC should stop 48 minutes and 38.5 seconds into the movie. The movie
-path can be absolute or relative to the playlist file; update an old absolute
+path can be absolute, relative to the playlist file, or a local `file://` URL;
+update an old absolute
 path when moving the playlist to a different Mac. The actual movie file must
 exist and be readable. Do not include quotes around its path.
 
 This version supports one local movie and optional `start-time` and `stop-time`
 options before the movie path. It accepts `#EXTM3U` and `#EXTINF` metadata,
 but rejects other instructions, duplicate time options, multiple media entries,
-URLs, and a stop time at or before the start time. It does not silently fall
+remote URLs, and a stop time at or before the start time. It does not silently fall
 back to the full movie if the playlist is invalid. The player validates the
 playlist and opens the playlist itself in VLC. `--check` shows the selected
 playlist, movie, and times. The schedule and its published runtime are not

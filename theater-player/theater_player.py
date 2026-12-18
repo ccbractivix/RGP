@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
+from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
@@ -181,8 +182,20 @@ def parse_playlist(path: Path, extensions: Iterable[str]) -> PlaybackSource:
             raise ValueError(f"Unsupported playlist instruction in {path}: {line}")
         else:
             if "://" in line:
-                raise ValueError(f"Playlist media must be a local file path: {line}")
-            target = Path(line).expanduser()
+                url = urlsplit(line)
+                if (url.scheme != "file" or url.netloc.lower() not in ("", "localhost")
+                        or not url.path.startswith("/") or "?" in line or "#" in line
+                        or re.search(r"%(?![0-9a-fA-F]{2})", url.path)):
+                    raise ValueError(f"Playlist media must be a local file path or file URL: {line}")
+                try:
+                    local_path = unquote(url.path, errors="strict")
+                except UnicodeDecodeError:
+                    raise ValueError(f"Invalid encoding in playlist file URL: {line}") from None
+                if "\0" in local_path:
+                    raise ValueError(f"Invalid playlist file URL: {line}")
+                target = Path(local_path)
+            else:
+                target = Path(line).expanduser()
             if not target.is_absolute():
                 target = path.parent / target
             media.append(target)

@@ -130,6 +130,10 @@ class PlayerTests(unittest.TestCase):
                 "#EXTM3U\n[tt1234567] Movie.mkv\n#EXTVLCOPT:stop-time=15\n",
                 "#EXTM3U\n[tt1234567] Movie.mkv\n[tt1234567] Movie.mkv\n",
                 "#EXTM3U\nhttps://example.com/movie.mkv\n",
+                "#EXTM3U\nfile://remote.example/movie.mkv\n",
+                "#EXTM3U\nfile:///movie.mkv?query=1\n",
+                "#EXTM3U\nfile:///movie%ZZ.mkv\n",
+                "#EXTM3U\nfile:///movie%00.mkv\n",
             ]:
                 with self.subTest(contents=contents):
                     playlist.write_text(contents, encoding="utf-8")
@@ -139,6 +143,23 @@ class PlayerTests(unittest.TestCase):
             (folder / "[tt1234567] Movie.m3u8").write_text("#EXTM3U\n[tt1234567] Movie.mkv\n")
             with self.assertRaisesRegex(ValueError, "Multiple playlists"):
                 player.find_playback_source(folder, "tt1234567", config)
+
+    def test_playlist_accepts_encoded_local_file_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            media = folder / "[tt1234567] Movie #1.mkv"
+            media.write_bytes(b"video")
+            playlist = folder / "[tt1234567] Movie.m3u"
+            for url in (media.as_uri(), media.as_uri().replace("file:///", "file://localhost/")):
+                with self.subTest(url=url):
+                    playlist.write_text(f"#EXTM3U\n#EXTVLCOPT:stop-time=90\n{url}\n", encoding="utf-8")
+                    source = player.find_playback_source(
+                        folder, "tt1234567", {"recursive_search": True, "media_extensions": [".mkv"]}
+                    )
+                    self.assertEqual(source, player.PlaybackSource(media, playlist, 0, 90))
+                    with patch.object(player.subprocess, "Popen") as popen:
+                        player.VlcController({"vlc_executable": "/vlc", "fullscreen": True}).play(source)
+                    self.assertEqual(popen.call_args.args[0][-1], str(playlist))
 
     def test_playlist_supports_absolute_paths_and_reports_selection_in_check(self):
         with tempfile.TemporaryDirectory() as directory:
