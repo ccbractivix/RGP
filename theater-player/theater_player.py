@@ -233,19 +233,21 @@ class VlcController:
         self.process = None
 
     def play(self, source: PlaybackSource, offset: int = 0) -> None:
+        if source.playlist and offset:
+            raise ValueError("M3U late start or recovery requires operator review")
         self.stop()
         args = [str(Path(self.config["vlc_executable"]).expanduser())]
         if self.config["fullscreen"]:
             args.append("--fullscreen")
         args.extend(["--play-and-exit", "--no-video-title-show", "--audio-language=en"])
-        start = source.start + offset
-        if start:
-            args.append(f"--start-time={start}")
-        if source.stop is not None:
-            args.append(f"--stop-time={source.stop}")
-        args.append(str(source.media))
-        logging.info("Starting VLC at %s seconds: %s%s", start, source.media,
-                     f" (playlist: {source.playlist})" if source.playlist else "")
+        if source.playlist:
+            args.append(str(source.playlist))
+            logging.info("Starting VLC playlist: %s", source.playlist)
+        else:
+            if offset:
+                args.append(f"--start-time={offset}")
+            args.append(str(source.media))
+            logging.info("Starting VLC at %s seconds: %s", offset, source.media)
         self.process = subprocess.Popen(args)
 
 
@@ -462,9 +464,9 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                     source = find_playback_source(Path(config["movie_folder"]).expanduser(), str(show["libraryId"]), config)
                     if not source:
                         raise ValueError(f"No local file found for {show['libraryId']} - {show.get('title')}")
-                    if source.stop is not None and source.start + offset >= source.stop:
-                        logging.warning("Show %s is already beyond its playlist stop time", key)
-                        state = {"key": key, "status": "completed"}
+                    if source.playlist and offset:
+                        logging.error("M3U show %s requires operator review: late start or recovery at %s seconds", key, offset)
+                        state = {"key": key, "status": "needs_review"}
                         write_state(state_path, state)
                         time.sleep(int(config["poll_seconds"]))
                         continue

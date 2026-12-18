@@ -63,15 +63,15 @@ options before the movie path. It accepts `#EXTM3U` and `#EXTINF` metadata,
 but rejects other instructions, duplicate time options, multiple media entries,
 URLs, and a stop time at or before the start time. It does not silently fall
 back to the full movie if the playlist is invalid. The player validates the
-playlist and passes its supported times and movie file to VLC; it does not
-give the playlist itself to VLC. `--check` shows the selected playlist, movie,
-and times. The schedule and its published runtime are not automatically
-changed.
+playlist and opens the playlist itself in VLC. `--check` shows the selected
+playlist, movie, and times. The schedule and its published runtime are not
+automatically changed.
 
-For late starts or recovery, the player's elapsed offset is added to the
-playlist start time. If that position is already at or beyond the stop time,
-the show is marked completed without starting VLC. The existing approximate
-recovery limitations still apply.
+For an M3U show starting more than 30 seconds late, or recovering with a saved
+nonzero playback offset, the player does not start VLC. It logs the issue and
+marks the show `needs_review` rather than risking playback from the wrong
+position. Stop the service and handle the show manually; the player has no
+automatic alert or control-panel approval yet.
 
 Before using a playlist for a real show, test it with the player and actual
 VLC on the theater Mac, especially the end point and subsequent showtime.
@@ -120,7 +120,7 @@ unrelated VLC windows. Logs are in `logs/launchd.out.log` and
 For a missing or duplicate file, fix the library or mount the drive and check
 again. For an inaccessible backend, restore the network or service. For a VLC
 error, verify the file manually and examine the logs. If a showing is marked
-completed or failed, the player does not automatically retry it. To replay a
+completed, failed, or needs review, the player does not automatically retry it. To replay a
 show manually, stop the service and use VLC; coordinate with staff and restart
 the service only when appropriate. Do not edit the player state while it is
 running. The state file `player-state.json` holds the most recent showing's
