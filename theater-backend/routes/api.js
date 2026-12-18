@@ -91,11 +91,15 @@ router.get('/schedule/playback', async (_req, res) => {
   try {
     const now = new Date();
     const today = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-    const end = new Date(now); end.setDate(end.getDate() + 1);
-    const endStr = end.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const previous = new Date(`${today}T12:00:00Z`);
+    previous.setUTCDate(previous.getUTCDate() - 1);
+    const previousStr = previous.toISOString().slice(0, 10);
+    const end = new Date(`${today}T12:00:00Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    const endStr = end.toISOString().slice(0, 10);
     const [rows, closures] = await Promise.all([
-      getRange(today, endStr),
-      getClosures(today, endStr),
+      getRange(previousStr, endStr),
+      getClosures(previousStr, endStr),
     ]);
     const shows = rows
       .filter(row => row.type === 'movie')
@@ -118,7 +122,7 @@ router.get('/schedule/playback', async (_req, res) => {
     return res.json({
       generatedAt: new Date().toISOString(),
       timezone: 'America/New_York',
-      windowDays: 2,
+      windowDays: 3,
       closures,
       shows,
     });

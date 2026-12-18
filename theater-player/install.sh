@@ -5,6 +5,7 @@ APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 LABEL="com.rgp.theater-player"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 PYTHON_BIN="$(command -v python3)"
+"$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else "Python 3.9 or newer is required")'
 
 mkdir -p "$HOME/Library/LaunchAgents"
 mkdir -p "$APP_DIR/logs"
@@ -15,33 +16,25 @@ if [ ! -f "$APP_DIR/config.json" ]; then
   echo "Edit config.json before starting the service."
 fi
 
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$PYTHON_BIN</string>
-    <string>$APP_DIR/theater_player.py</string>
-    <string>--config</string>
-    <string>$APP_DIR/config.json</string>
-  </array>
-  <key>WorkingDirectory</key>
-  <string>$APP_DIR</string>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>$APP_DIR/logs/launchd.out.log</string>
-  <key>StandardErrorPath</key>
-  <string>$APP_DIR/logs/launchd.err.log</string>
-</dict>
-</plist>
-EOF
+"$PYTHON_BIN" - "$LABEL" "$APP_DIR" "$PLIST" <<'PY'
+import os
+import plistlib
+import sys
+
+label, app_dir, plist = sys.argv[1:]
+config = {
+    "Label": label,
+    "ProgramArguments": [sys.executable, "-u", os.path.join(app_dir, "theater_player.py"),
+                         "--config", os.path.join(app_dir, "config.json")],
+    "WorkingDirectory": app_dir,
+    "RunAtLoad": True,
+    "KeepAlive": True,
+    "StandardOutPath": os.path.join(app_dir, "logs", "launchd.out.log"),
+    "StandardErrorPath": os.path.join(app_dir, "logs", "launchd.err.log"),
+}
+with open(plist, "wb") as output:
+    plistlib.dump(config, output)
+PY
 
 echo "Installed $PLIST"
 echo "Next: edit $APP_DIR/config.json, then run ./start.sh"

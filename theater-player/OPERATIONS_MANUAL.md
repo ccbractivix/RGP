@@ -1,0 +1,151 @@
+# Theater Player: Operations Manual
+
+This is the standalone stage-one operations manual. See `INSTALL_GUIDE.md` in
+this folder for installation.
+
+## Before a show
+
+1. Confirm the Mac is logged in, the movie drive is mounted, the projector and
+   sound system are ready, and no unrelated VLC playback is running.
+2. In Terminal, `cd ~/TheaterPlayer` (or your installation folder), then run:
+
+   ```sh
+   ./status.sh
+   python3 theater_player.py --config config.json --check
+   ```
+
+3. Resolve missing, unreadable, empty, or duplicate file errors. Each scheduled
+   IMDb ID must match exactly one playlist or, if there is no playlist, exactly
+   one movie file in the library. The check covers the
+   current and upcoming movies in the playback endpoint's limited window, not
+   the whole library. It is not a full file-integrity or codec test.
+4. Verify picture and sound using VLC and a representative test clip. Audio
+   format, English track, subtitles, surround output, and full-screen display
+   must be verified on the actual equipment. A successful check alone does not
+   prove that a show will play correctly.
+
+## Normal operation
+
+The backend is the source of the movie schedule. The player polls it every
+10 seconds with the example configuration. Network delay, VLC startup, and
+the projector can add time; a start within 30 seconds is a target, not a
+guarantee. It ignores live events and shows blocked by a theater closure.
+
+When a show starts, VLC is asked to prefer English audio. VLC may still select
+an unexpected or mislabeled track; verify it manually. The player does not
+configure subtitles or select a specific screen or sound device. Between
+movies, the Mac desktop is visible.
+
+## Cutting credits short with an M3U
+
+For a movie with an existing library file, create a UTF-8 text file in the
+library with `.m3u` or `.m3u8` as its extension and the same IMDb ID in its
+name, for example `[tt1234567] Example.m3u`. A matching M3U takes precedence
+over direct movie files with that ID. Use exactly one playlist per ID.
+
+Example:
+
+```text
+#EXTM3U
+#EXTVLCOPT:start-time=0
+#EXTVLCOPT:stop-time=2918.5
+[tt1234567] Example.mkv
+```
+
+Times are **seconds from the beginning of the movie**, not its remaining time.
+Here, VLC should stop 48 minutes and 38.5 seconds into the movie. The movie
+path can be absolute, relative to the playlist file, or a local `file://` URL;
+update an old absolute
+path when moving the playlist to a different Mac. The actual movie file must
+exist and be readable. Do not include quotes around its path.
+
+This version supports one local movie and optional `start-time` and `stop-time`
+options before the movie path. It accepts `#EXTM3U` and `#EXTINF` metadata,
+but rejects other instructions, duplicate time options, multiple media entries,
+remote URLs, and a stop time at or before the start time. It does not silently fall
+back to the full movie if the playlist is invalid. The player validates the
+playlist and opens the playlist itself in VLC. `--check` shows the selected
+playlist, movie, and times. The schedule and its published runtime are not
+automatically changed.
+
+For an M3U show starting more than 30 seconds late, or recovering with a saved
+nonzero playback offset, the player does not start VLC. It logs the issue and
+marks the show `needs_review` rather than risking playback from the wrong
+position. Stop the service and handle the show manually; the player has no
+automatic alert or control-panel approval yet.
+
+Before using a playlist for a real show, test it with the player and actual
+VLC on the theater Mac, especially the end point and subsequent showtime.
+The readiness check cannot confirm VLC honors the stop time.
+
+If playback starts more than 30 seconds after the scheduled start, the player
+seeks approximately to the schedule position. After a player restart or a
+VLC error, it attempts to resume near its last saved position; it estimates
+position from elapsed time, not VLC's actual playhead. It can replay or skip a
+few seconds, and it cannot reliably account for buffering or manual pauses.
+Automatic resume is attempted only until two hours after the scheduled end.
+VLC failures are retried twice per showing, then logged as failed. A normal
+VLC exit is treated as completed, even if a damaged file ended prematurely.
+If the player itself was killed and its previous VLC process still exists,
+the player waits rather than starting a second movie. It logs the process ID;
+when that process exits, the showing is marked for manual review instead of
+automatically replaying it. Rarely, a reused process ID can cause a false
+alarm; investigate rather than terminating an unknown process.
+
+The player lets a running movie finish even if the published runtime is short.
+If it overlaps the next showing, the next movie waits; if its scheduled window
+has already ended, it is missed. Removing the active show from the backend or
+marking its date closed stops playback on the next successful schedule check.
+Published times are not shifted automatically.
+
+If the backend becomes unavailable, the player keeps the last schedule in
+memory for up to six hours (configurable). A running movie can finish even
+after that limit, but no new movie starts without a fresh enough schedule.
+The cache does not survive a player restart. Check the logs and backend if the
+network is unavailable; stale schedules may not reflect last-minute changes.
+
+## Start, stop, and diagnose
+
+From the installation directory:
+
+```sh
+./start.sh
+./status.sh
+./stop.sh
+```
+
+Stopping the service stops the VLC process it owns. The scripts do not control
+unrelated VLC windows. Logs are in `logs/launchd.out.log` and
+`logs/launchd.err.log`. If configured, `log_file` is an additional log.
+
+For a missing or duplicate file, fix the library or mount the drive and check
+again. For an inaccessible backend, restore the network or service. For a VLC
+error, verify the file manually and examine the logs. If a showing is marked
+completed, failed, or needs review, the player does not automatically retry it. To replay a
+show manually, stop the service and use VLC; coordinate with staff and restart
+the service only when appropriate. Do not edit the player state while it is
+running. The state file `player-state.json` holds the most recent showing's
+recovery state; keep it when updating the player.
+
+If picture or sound is wrong, use the Mac's display and sound settings and VLC
+to diagnose it. Stage one has no remote control panel or automatic alerts.
+If necessary, stop the service and play the movie manually. Tell staff the
+public schedule will not automatically change for a manual delay or restart.
+
+## Hardware trial
+
+Before unattended use, run at least three days of scheduled tests and keep a
+record of scheduled versus actual start, full-screen placement, audio and
+subtitle selection, finish time, and any intervention. Include:
+
+- Startup after login and reboot; mounted drives and projector/decoder power
+  cycles.
+- A movie crossing midnight, using the updated backend.
+- A missing file, duplicate ID, backend outage, and restoration.
+- VLC failure and player restart during a test showing; verify the resumed
+  position and that the movie is not cut off at its scheduled end.
+- A movie with known forced subtitles and a six-channel audio test.
+
+Theater hardware and macOS behavior cannot be validated by the Linux
+development environment. Do not treat this trial as complete until results
+are reviewed on site.
