@@ -1027,7 +1027,9 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                     schedule, target_show, now,
                     Path(config["trailers_folder"]).expanduser(),
                     Path(config["welcome_clips_folder"]).expanduser(),
-                    config["promo_extensions"], available_seconds, duration_cache.duration,
+                    config["promo_extensions"],
+                    available_seconds if post_show else available_seconds + int(config["poll_seconds"]),
+                    duration_cache.duration,
                     promo_progress.played,
                 )
                 total_duration = sum(math.ceil(clip.duration) for clip in lineup)

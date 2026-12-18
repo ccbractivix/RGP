@@ -3,7 +3,7 @@ set -eu
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-swiftc -framework AVFoundation "$APP_DIR/media-duration.swift" -o "$APP_DIR/media-duration.new"
+swiftc -parse-as-library -framework AVFoundation "$APP_DIR/media-duration.swift" -o "$APP_DIR/media-duration.new"
 swiftc "$APP_DIR/playback-overlay.swift" -o "$APP_DIR/playback-overlay.new"
 mv "$APP_DIR/media-duration.new" "$APP_DIR/media-duration"
 mv "$APP_DIR/playback-overlay.new" "$APP_DIR/playback-overlay"

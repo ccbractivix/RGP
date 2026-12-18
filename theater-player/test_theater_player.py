@@ -338,6 +338,35 @@ class PlayerTests(unittest.TestCase):
             play_movie.assert_called_once()
             self.assertEqual(play_movie.call_args.args[1].media, movie_file)
 
+    def test_trailer_starts_when_poll_misses_its_exact_planned_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            trailers = folder / "Trailers"
+            trailers.mkdir()
+            trailer = trailers / "[tt7654321] Trailer.mp4"
+            trailer.write_bytes(b"trailer")
+            config_path = folder / "config.json"
+            config_path.write_text(json.dumps({
+                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "schedule_url": "test", "poll_seconds": 10, "schedule_timeout_seconds": 1,
+            }))
+            feature = movie(date="2026-12-15", startTime="20:05:00")
+            promoted = movie(date="2026-12-16", startTime="20:30:00", libraryId="tt7654321")
+            schedule = {"timezone": "America/New_York", "shows": [feature, promoted]}
+            now = datetime(2026, 12, 15, 20, 4, 31, tzinfo=TZ)
+            with (
+                patch.object(player, "fetch_json", return_value=schedule),
+                patch.object(player.time, "time", return_value=now.timestamp()),
+                patch.object(player.time, "sleep", side_effect=SystemExit),
+                patch.object(player.signal, "signal"),
+                patch.object(player.DurationCache, "duration", return_value=30),
+                patch.object(player.PlaybackOverlay, "update"),
+                patch.object(player.VlcController, "play_clip", autospec=True) as play_clip,
+            ):
+                with self.assertRaises(SystemExit):
+                    player.run(config_path)
+            play_clip.assert_called_once_with(unittest.mock.ANY, trailer)
+
     def test_restart_after_completed_show_does_not_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
