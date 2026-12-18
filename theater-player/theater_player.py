@@ -105,7 +105,7 @@ def eligible(show: Dict[str, Any]) -> bool:
 
 
 def show_key(show: Dict[str, Any]) -> str:
-    return f"{show.get('id', '')}|{show.get('date')}|{show.get('startTime')}|{show.get('libraryId')}"
+    return f"|{show.get('date')}|{show.get('startTime')}|{show.get('libraryId')}"
 
 
 def active_show(schedule: Dict[str, Any], config: Dict[str, Any], now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
@@ -258,6 +258,9 @@ def read_state(path: Path) -> Dict[str, Any]:
         state = json.load(f)
     if not isinstance(state, dict):
         raise ValueError("Player state must be an object")
+    key = state.get("key")
+    if isinstance(key, str) and key.count("|") == 3:
+        state["key"] = "|" + key.split("|", 1)[1]
     return state
 
 

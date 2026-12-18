@@ -38,6 +38,13 @@ class PlayerTests(unittest.TestCase):
         show["blockedByClosure"] = True
         self.assertIsNone(player.active_show(schedule, {}, datetime(2026, 12, 16, 0, 15, tzinfo=TZ)))
 
+    def test_schedule_row_id_changes_do_not_change_show_identity(self):
+        show = movie()
+        self.assertEqual(player.show_key(show), player.show_key(movie(id="new-id")))
+        self.assertNotEqual(player.show_key(show), player.show_key(movie(startTime="23:45:00")))
+        self.assertNotEqual(player.show_key(show), player.show_key(movie(libraryId="tt7654321")))
+        self.assertNotEqual(player.show_key(show), player.show_key(movie(date="2026-12-16")))
+
     def test_runtime_is_elapsed_time_across_dst(self):
         show = movie(date="2026-03-08", startTime="01:30:00", runtimeMin=120)
         start, end = player.show_window(show, "America/New_York")
@@ -230,7 +237,9 @@ class PlayerTests(unittest.TestCase):
             first = datetime(2026, 12, 15, 15, 0, 5, tzinfo=TZ)
             after_end = datetime(2026, 12, 15, 15, 2, tzinfo=TZ)
             with (
-                patch.object(player, "fetch_json", return_value=schedule),
+                patch.object(player, "fetch_json", side_effect=[schedule, {
+                    "timezone": "America/New_York", "shows": [{**show, "id": "new-row-id"}],
+                }]),
                 patch.object(player, "now_in_timezone", side_effect=[first, after_end]),
                 patch.object(player.time, "time", return_value=first.timestamp()),
                 patch.object(player.time, "sleep", side_effect=[None, SystemExit]),
@@ -254,13 +263,13 @@ class PlayerTests(unittest.TestCase):
             (folder / "[tt1234567] movie.mkv").write_bytes(b"video")
             show = movie(date="2026-12-15", startTime="15:00:00")
             state_path = folder / "state.json"
-            player.write_state(state_path, {"key": player.show_key(show), "status": "completed"})
+            player.write_state(state_path, {"key": "old-row-id" + player.show_key(show), "status": "completed"})
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
                 "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
                 "state_file": str(state_path), "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
-            schedule = {"timezone": "America/New_York", "shows": [show]}
+            schedule = {"timezone": "America/New_York", "shows": [{**show, "id": "new-row-id"}]}
             with (
                 patch.object(player, "fetch_json", return_value=schedule),
                 patch.object(player, "now_in_timezone", return_value=datetime(2026, 12, 15, 15, 10, tzinfo=TZ)),
