@@ -25,6 +25,10 @@ from zoneinfo import ZoneInfo
 
 IMDB_RE = re.compile(r"tt\d{7,8}", re.IGNORECASE)
 PLAYLIST_EXTENSIONS = {".m3u", ".m3u8"}
+PROMOTION_TIME_WINDOW_MINUTES = 90
+SHOW_RUN_GAP_DAYS = 7
+PROMO_CLIP_GRACE_SECONDS = 120
+POST_SHOW_PROMO_SECONDS = 15 * 60
 
 
 def load_config(path: Path) -> Dict[str, Any]:
@@ -36,7 +40,16 @@ def load_config(path: Path) -> Dict[str, Any]:
     config.setdefault("fullscreen", True)
     config.setdefault("recursive_search", True)
     config.setdefault("media_extensions", [".mp4", ".m4v", ".mov", ".mkv"])
+    config.setdefault("promo_extensions", [".mp4", ".m4v", ".mov"])
     config.setdefault("state_file", str(path.resolve().parent / "player-state.json"))
+    config.setdefault("promo_progress_file", str(path.resolve().parent / "promo-progress.json"))
+    config.setdefault("trailers_folder", str(Path(config["movie_folder"]).expanduser() / "Trailers"))
+    config.setdefault("welcome_clips_folder", str(Path(config["movie_folder"]).expanduser() / "Welcome Clips"))
+    config.setdefault("overlay_display_name", "")
+    config.setdefault("playback_overlay_executable", str(path.resolve().parent / "playback-overlay"))
+    config.setdefault("media_duration_executable", str(path.resolve().parent / "media-duration"))
+    config.setdefault("playback_overlay_state_file", str(path.resolve().parent / "playback-overlay-state.json"))
+    config.setdefault("trailer_duration_cache_file", str(path.resolve().parent / "trailer-duration-cache.json"))
     if not 1 <= int(config["poll_seconds"]) <= 30:
         raise ValueError("poll_seconds must be between 1 and 30")
     if not 1 <= int(config["schedule_timeout_seconds"]) <= 30:
@@ -68,6 +81,10 @@ def fetch_json(url: str, timeout: int = 5) -> Dict[str, Any]:
 
 def now_in_timezone(timezone_name: str) -> datetime:
     return datetime.now(ZoneInfo(timezone_name))
+
+
+def timestamp_in_timezone(timestamp: float, timezone_name: str) -> datetime:
+    return datetime.fromtimestamp(timestamp, ZoneInfo(timezone_name))
 
 
 def parse_show_time(show: Dict[str, Any], key: str, timezone_name: str) -> Optional[datetime]:
@@ -131,10 +148,26 @@ def candidate_files(movie_folder: Path, recursive: bool, extensions: Iterable[st
             yield path
 
 
+def library_files(
+    movie_folder: Path,
+    recursive: bool,
+    extensions: Iterable[str],
+    config: Dict[str, Any],
+) -> Iterable[Path]:
+    excluded = (
+        Path(config.get("trailers_folder", movie_folder / "Trailers")).expanduser().resolve(),
+        Path(config.get("welcome_clips_folder", movie_folder / "Welcome Clips")).expanduser().resolve(),
+    )
+    for path in candidate_files(movie_folder, recursive, extensions):
+        resolved = path.resolve()
+        if not any(resolved.is_relative_to(folder) for folder in excluded):
+            yield path
+
+
 def find_movie_file(movie_folder: Path, imdb_id: str, config: Dict[str, Any]) -> Optional[Path]:
     matches = []
     movie_extensions = {ext.lower() for ext in config["media_extensions"]} - PLAYLIST_EXTENSIONS
-    for path in candidate_files(movie_folder, bool(config["recursive_search"]), movie_extensions):
+    for path in library_files(movie_folder, bool(config["recursive_search"]), movie_extensions, config):
         match = IMDB_RE.search(path.name)
         if match and match.group(0).lower() == imdb_id.lower():
             matches.append(path)
@@ -218,7 +251,7 @@ def parse_playlist(path: Path, extensions: Iterable[str]) -> PlaybackSource:
 
 def find_playback_source(movie_folder: Path, imdb_id: str, config: Dict[str, Any]) -> Optional[PlaybackSource]:
     playlists = []
-    for path in candidate_files(movie_folder, bool(config["recursive_search"]), PLAYLIST_EXTENSIONS):
+    for path in library_files(movie_folder, bool(config["recursive_search"]), PLAYLIST_EXTENSIONS, config):
         match = IMDB_RE.search(path.name)
         if match and match.group(0).lower() == imdb_id.lower():
             playlists.append(path)
@@ -228,6 +261,402 @@ def find_playback_source(movie_folder: Path, imdb_id: str, config: Dict[str, Any
         return parse_playlist(playlists[0], config["media_extensions"])
     movie = find_movie_file(movie_folder, imdb_id, config)
     return PlaybackSource(media=movie) if movie else None
+
+
+@dataclass(frozen=True)
+class PromoClip:
+    path: Path
+    duration: float
+    kind: str
+    title: Optional[str] = None
+    next_show: Optional[Dict[str, Any]] = None
+
+
+class DurationCache:
+    def __init__(self, path: Path, executable: Path) -> None:
+        self.path = path
+        self.executable = executable
+        self.entries: Dict[str, Any] = {}
+        if path.exists():
+            try:
+                cached = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(cached, dict):
+                    self.entries = cached
+                else:
+                    logging.warning("Ignoring invalid trailer duration cache: %s", path)
+            except (OSError, json.JSONDecodeError):
+                logging.warning("Could not read trailer duration cache: %s", path, exc_info=True)
+
+    def duration(self, media: Path) -> float:
+        stat = media.stat()
+        key = str(media.resolve())
+        cached = self.entries.get(key)
+        if (isinstance(cached, dict) and cached.get("size") == stat.st_size
+                and cached.get("mtime_ns") == stat.st_mtime_ns):
+            duration = cached.get("duration")
+            if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0:
+                return float(duration)
+
+        if not self.executable.is_file() or not os.access(self.executable, os.X_OK):
+            raise RuntimeError(f"Media duration tool is unavailable: {self.executable}")
+        result = subprocess.run(
+            [str(self.executable), str(media)],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if result.returncode != 0:
+            detail = result.stderr.strip() or f"exit status {result.returncode}"
+            raise ValueError(f"Could not inspect media duration for {media}: {detail}")
+        try:
+            duration = float(result.stdout.strip())
+        except ValueError:
+            raise ValueError(f"Media duration tool returned invalid output for {media}") from None
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError(f"Media duration is invalid for {media}")
+        self.entries[key] = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "duration": duration}
+        self._save()
+        return duration
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_name(self.path.name + ".tmp")
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump(self.entries, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, self.path)
+
+
+class PlaybackOverlay:
+    def __init__(self, config: Dict[str, Any]) -> None:
+        self.config = config
+        self.process: Optional[subprocess.Popen] = None
+        self.warned = False
+        self.state_path = Path(config["playback_overlay_state_file"]).expanduser()
+
+    def update(self, countdown: Optional[str] = None, promo: Optional[str] = None) -> None:
+        display_name = str(self.config.get("overlay_display_name") or "").strip()
+        if not display_name:
+            if not self.warned:
+                logging.warning("Playback overlays disabled: overlay_display_name is not configured")
+                self.warned = True
+            return
+        executable = Path(self.config["playback_overlay_executable"]).expanduser()
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            if not self.warned:
+                logging.error("Playback overlay executable is unavailable: %s", executable)
+                self.warned = True
+            return
+
+        write_state(self.state_path, {
+            "countdown": countdown or "",
+            "promo": promo or "",
+            "updatedAt": time.time(),
+        })
+        if self.process and self.process.poll() is None:
+            return
+        if self.process:
+            logging.error("Playback overlay exited with status %s; restarting", self.process.returncode)
+        log_path = self.state_path.with_name("logs").joinpath("playback-overlay.log")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as log:
+            self.process = subprocess.Popen(
+                [str(executable), "--state-file", str(self.state_path), display_name],
+                stdout=log, stderr=log,
+            )
+
+    def stop(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.process = None
+        if self.state_path.exists():
+            write_state(self.state_path, {"countdown": "", "promo": "", "updatedAt": time.time()})
+
+
+class PromoProgress:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.gap_key: Optional[str] = None
+        self.played: set[str] = set()
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.gap_key = data.get("gapKey") if isinstance(data.get("gapKey"), str) else None
+                    clips = data.get("played")
+                    if isinstance(clips, list) and all(isinstance(item, str) for item in clips):
+                        self.played = set(clips)
+            except (OSError, json.JSONDecodeError):
+                logging.warning("Could not read trailer progress file: %s", path, exc_info=True)
+
+    def begin_gap(self, gap_key: str) -> None:
+        if self.gap_key == gap_key:
+            return
+        self.gap_key = gap_key
+        self.played.clear()
+        self._save()
+
+    def mark_started(self, path: Path) -> None:
+        self.played.add(str(path.resolve()))
+        self._save()
+
+    def has_played(self, path: Path) -> bool:
+        return str(path.resolve()) in self.played
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_name(self.path.name + ".tmp")
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump({"gapKey": self.gap_key, "played": sorted(self.played)}, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, self.path)
+
+
+def first_showings_by_run(schedule: Dict[str, Any]) -> list[Dict[str, Any]]:
+    timezone_name = schedule.get("timezone") or "America/New_York"
+    shows = []
+    for show in schedule.get("shows", []):
+        if not eligible(show):
+            continue
+        window = show_window(show, timezone_name)
+        if window:
+            shows.append((window[0], show))
+    shows.sort(key=lambda pair: pair[0].timestamp())
+    last_by_movie: Dict[str, datetime] = {}
+    firsts = []
+    for start, show in shows:
+        library_id = str(show["libraryId"]).lower()
+        previous = last_by_movie.get(library_id)
+        if previous is None or (start.date() - previous.date()).days >= SHOW_RUN_GAP_DAYS:
+            firsts.append(show)
+        last_by_movie[library_id] = start
+    return firsts
+
+
+def promotion_targets(
+    schedule: Dict[str, Any],
+    target_show: Dict[str, Any],
+    now: datetime,
+) -> list[Dict[str, Any]]:
+    timezone_name = schedule.get("timezone") or "America/New_York"
+    target_start = parse_show_time(target_show, "startTime", timezone_name)
+    if not target_start:
+        return []
+    target_minute = target_start.hour * 60 + target_start.minute
+    target_id = str(target_show.get("libraryId", "")).lower()
+    targets = []
+    for show in first_showings_by_run(schedule):
+        start = parse_show_time(show, "startTime", timezone_name)
+        if not start or start.timestamp() <= now.timestamp():
+            continue
+        if str(show.get("libraryId", "")).lower() == target_id:
+            continue
+        show_date = start.date()
+        horizon = 5 if show.get("isHoliday") else 3
+        day_delta = (show_date - now.date()).days
+        if day_delta < 0 or day_delta > horizon:
+            continue
+        minute = start.hour * 60 + start.minute
+        if abs(minute - target_minute) > PROMOTION_TIME_WINDOW_MINUTES:
+            continue
+        targets.append(show)
+    targets.sort(key=lambda show: (
+        show.get("date", ""), str(show.get("startTime", "")), str(show.get("libraryId", ""))
+    ))
+    return targets
+
+
+def _pack_clips(clips: list[PromoClip], available_seconds: int) -> list[PromoClip]:
+    states: Dict[int, tuple[int, ...]] = {0: ()}
+    for index, clip in enumerate(clips):
+        seconds = max(1, math.ceil(clip.duration))
+        additions: Dict[int, tuple[int, ...]] = {}
+        for total, selected in states.items():
+            combined = total + seconds
+            if combined > available_seconds:
+                continue
+            choice = selected + (index,)
+            existing = states.get(combined) or additions.get(combined)
+            if existing is None or choice < existing:
+                additions[combined] = choice
+        for total, selected in additions.items():
+            existing = states.get(total)
+            if existing is None or selected < existing:
+                states[total] = selected
+    best = states[max(states)]
+    return [clips[index] for index in best]
+
+
+def build_lineup(
+    schedule: Dict[str, Any],
+    target_show: Dict[str, Any],
+    now: datetime,
+    trailers_folder: Path,
+    welcome_folder: Path,
+    extensions: Iterable[str],
+    available_seconds: int,
+    duration_for: Any,
+    already_played: Optional[set[str]] = None,
+) -> list[PromoClip]:
+    if available_seconds <= 0:
+        return []
+    trailer_extensions = {ext.lower() for ext in extensions} - PLAYLIST_EXTENSIONS
+    trailer_clips: list[PromoClip] = []
+    trailer_files = list(candidate_files(trailers_folder, True, trailer_extensions))
+    for show in promotion_targets(schedule, target_show, now):
+        imdb_id = str(show.get("libraryId", "")).lower()
+        for path in trailer_files:
+            if already_played and str(path.resolve()) in already_played:
+                continue
+            match = IMDB_RE.search(path.name)
+            if not match or match.group(0).lower() != imdb_id:
+                continue
+            try:
+                duration = duration_for(path)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                logging.exception("Skipping trailer with unreadable duration: %s", path)
+                continue
+            trailer_clips.append(PromoClip(
+                path=path, duration=duration, kind="trailer",
+                title=str(show.get("title") or imdb_id), next_show=show,
+            ))
+    trailer_clips.sort(key=lambda clip: (
+        clip.next_show.get("date", ""), str(clip.next_show.get("startTime", "")), str(clip.path)
+    ))
+    selected_trailers = _pack_clips(trailer_clips, available_seconds)
+    remaining = available_seconds - sum(math.ceil(clip.duration) for clip in selected_trailers)
+
+    welcome_clips: list[PromoClip] = []
+    if welcome_folder.is_dir():
+        for path in sorted(candidate_files(welcome_folder, True, trailer_extensions)):
+            if already_played and str(path.resolve()) in already_played:
+                continue
+            try:
+                duration = duration_for(path)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                logging.exception("Skipping welcome clip with unreadable duration: %s", path)
+                continue
+            welcome_clips.append(PromoClip(path=path, duration=duration, kind="welcome"))
+    selected_welcome = _pack_clips(welcome_clips, remaining)
+    return selected_trailers + selected_welcome
+
+
+def countdown_label(next_start: Optional[datetime], now: datetime) -> Optional[str]:
+    if not next_start:
+        return None
+    remaining = int(next_start.timestamp() - now.timestamp())
+    if remaining < 0:
+        return "Starting soon"
+    minutes, seconds = divmod(remaining, 60)
+    return f"Next movie starts in {minutes:02d}:{seconds:02d}"
+
+
+def format_next_show(show: Dict[str, Any], timezone_name: str) -> Optional[str]:
+    start = parse_show_time(show, "startTime", timezone_name)
+    if not start:
+        return None
+    hour = start.strftime("%I").lstrip("0") or "12"
+    return f"Next showing: {start.strftime('%A')} at {hour}:{start.strftime('%M %p')}"
+
+
+def schedule_entries(schedule: Dict[str, Any]) -> list[tuple[datetime, datetime, Dict[str, Any]]]:
+    timezone_name = schedule.get("timezone") or "America/New_York"
+    entries = []
+    for show in schedule.get("shows", []):
+        if not eligible(show):
+            continue
+        window = show_window(show, timezone_name)
+        if window:
+            entries.append((window[0], window[1], show))
+    return sorted(entries, key=lambda entry: entry[0].timestamp())
+
+
+def next_scheduled_show(schedule: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
+    for start, _end, show in schedule_entries(schedule):
+        if start.timestamp() > now.timestamp():
+            return show
+    return None
+
+
+def countdown_target(
+    schedule: Dict[str, Any],
+    state: Dict[str, Any],
+    active: Optional[Dict[str, Any]],
+    now: datetime,
+) -> Optional[Dict[str, Any]]:
+    active_is_completed = (
+        active is not None
+        and state.get("status") == "completed"
+        and show_key(active) == state.get("key")
+    )
+    return active if active and not active_is_completed else next_scheduled_show(schedule, now)
+
+
+def promotional_context(
+    schedule: Dict[str, Any],
+    state: Dict[str, Any],
+    now: datetime,
+) -> tuple[Optional[Dict[str, Any]], Optional[datetime], int, bool]:
+    """Return target show, countdown time, available clip seconds, and post-show flag."""
+    timezone_name = schedule.get("timezone") or "America/New_York"
+    entries = schedule_entries(schedule)
+    upcoming = next(((start, show) for start, _end, show in entries
+                     if start.timestamp() > now.timestamp()), None)
+
+    completed_show = next((show for _start, _end, show in entries
+                           if show_key(show) == state.get("key")
+                           and state.get("status") == "completed"), None)
+    completed_at = state.get("completedAt")
+    if completed_show and isinstance(completed_at, (int, float)):
+        elapsed = now.timestamp() - completed_at
+        same_day_future = next((
+            (start, show) for start, _end, show in entries
+            if show.get("date") == completed_show.get("date")
+            and start.timestamp() > now.timestamp()
+        ), None)
+        if same_day_future:
+            start, show = same_day_future
+            budget = int(start.timestamp() - now.timestamp())
+            if budget > 0:
+                return show, start, budget, False
+        has_later_same_day_show = any(
+            show.get("date") == completed_show.get("date")
+            and start.timestamp() > (parse_show_time(completed_show, "startTime", timezone_name) or now).timestamp()
+            for start, _end, show in entries
+        )
+        if not has_later_same_day_show and 0 <= elapsed < POST_SHOW_PROMO_SECONDS:
+            completed_start = parse_show_time(completed_show, "startTime", timezone_name)
+            remaining = POST_SHOW_PROMO_SECONDS - int(elapsed)
+            if completed_start and remaining > 0:
+                return completed_show, None, remaining, True
+
+    if upcoming:
+        start, show = upcoming
+        delta = int(start.timestamp() - now.timestamp())
+        same_day_previous = [
+            (prev_start, prev_end, prev_show)
+            for prev_start, prev_end, prev_show in entries
+            if prev_show.get("date") == show.get("date")
+            and prev_start.timestamp() < start.timestamp()
+        ]
+        if same_day_previous:
+            _prev_start, prev_end, _prev_show = same_day_previous[-1]
+            if prev_end.timestamp() <= now.timestamp() and delta > 0:
+                return show, start, delta, False
+        elif 0 < delta <= 15 * 60:
+            return show, start, min(delta, 15 * 60), False
+    return None, upcoming[0] if upcoming else None, 0, False
+
+
+def promotion_label_for_clip(clip: PromoClip, timezone_name: str) -> Optional[str]:
+    if clip.kind != "trailer" or not clip.next_show:
+        return None
+    return format_next_show(clip.next_show, timezone_name)
 
 
 class VlcController:
@@ -261,6 +690,15 @@ class VlcController:
                 args.append(f"--start-time={offset}")
             args.append(str(source.media))
             logging.info("Starting VLC at %s seconds: %s", offset, source.media)
+        self.process = subprocess.Popen(args)
+
+    def play_clip(self, path: Path) -> None:
+        self.stop()
+        args = [str(Path(self.config["vlc_executable"]).expanduser())]
+        if self.config["fullscreen"]:
+            args.append("--fullscreen")
+        args.extend(["--play-and-exit", "--no-video-title-show", "--audio-language=en", str(path)])
+        logging.info("Starting %s clip: %s", path.parent.name, path)
         self.process = subprocess.Popen(args)
 
 
@@ -334,8 +772,45 @@ def check_readiness(config: Dict[str, Any]) -> int:
         except (OSError, ValueError) as exc:
             print(f"ERROR: {show.get('title')}: {exc}")
             failures += 1
-    print(f"Checked {checked} scheduled movies; {failures} errors.")
+    print(f"Checked {checked} scheduled movies.")
+    movie_folder = Path(config["movie_folder"]).expanduser()
+    duration_cache = DurationCache(
+        Path(config.get("trailer_duration_cache_file", movie_folder / "trailer-duration-cache.json")).expanduser(),
+        Path(config.get("media_duration_executable", Path(__file__).resolve().parent / "media-duration")).expanduser(),
+    )
+    promo_assets = 0
+    for label, key, default_folder in (
+        ("Trailer", "trailers_folder", movie_folder / "Trailers"),
+        ("Welcome clip", "welcome_clips_folder", movie_folder / "Welcome Clips"),
+    ):
+        folder = Path(config.get(key, default_folder)).expanduser()
+        if not folder.is_dir():
+            print(f"WARNING: {label} folder is not available: {folder}")
+            continue
+        assets = list(candidate_files(
+            folder, True, {ext.lower() for ext in config.get("promo_extensions", [".mp4", ".m4v", ".mov"])}
+        ))
+        for path in assets:
+            promo_assets += 1
+            try:
+                duration = duration_cache.duration(path)
+                print(f"OK: {label} ({duration:.1f} seconds): {path}")
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f"ERROR: {label}: {exc}")
+                failures += 1
+    if promo_assets == 0:
+        print("WARNING: No trailer or welcome clips were found.")
+    if config.get("overlay_display_name"):
+        overlay_executable = Path(config.get(
+            "playback_overlay_executable", Path(__file__).resolve().parent / "playback-overlay"
+        )).expanduser()
+        if not overlay_executable.is_file() or not os.access(overlay_executable, os.X_OK):
+            print(f"ERROR: Playback overlay executable is unavailable: {overlay_executable}")
+            failures += 1
+    else:
+        print("WARNING: Set overlay_display_name to enable the countdown and trailer overlays.")
     print("This check does not verify codecs, complete file integrity, display, or audio output.")
+    print(f"Readiness errors: {failures}.")
     return 1 if failures else 0
 
 
@@ -356,12 +831,21 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
     check_config(config)
     state = read_state(state_path)
     player = VlcController(config)
+    overlay = PlaybackOverlay(config)
+    duration_cache = DurationCache(
+        Path(config["trailer_duration_cache_file"]).expanduser(),
+        Path(config["media_duration_executable"]).expanduser(),
+    )
+    progress_path = Path(config.get("promo_progress_file") or state_path.with_name("promo-progress.json")).expanduser()
+    promo_progress = PromoProgress(progress_path)
     orphan_pid = state.get("pid") if state.get("status") == "playing" else None
     if not isinstance(orphan_pid, int) or orphan_pid <= 1 or not process_exists(orphan_pid):
         orphan_pid = None
     else:
         logging.error("Previous VLC process %s still exists; waiting to avoid duplicate playback", orphan_pid)
     current_key = None
+    current_kind = None
+    current_clip: Optional[PromoClip] = None
     retry_key = None
     overlap_warned = None
     current_started = 0.0
@@ -374,15 +858,17 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
         logging.info("Shutdown requested")
         try:
             if current_key and player.process and player.process.poll() is None:
-                write_state(state_path, {
-                    "key": current_key, "status": "playing",
-                    "offset": current_offset + max(0, int(time.monotonic() - current_started)),
-                    "pid": player.process.pid,
-                })
+                if current_kind == "movie":
+                    write_state(state_path, {
+                        "key": current_key, "status": "playing",
+                        "offset": current_offset + max(0, int(time.monotonic() - current_started)),
+                        "pid": player.process.pid,
+                    })
         except OSError:
             logging.exception("Could not save playback position during shutdown")
         finally:
             player.stop()
+            overlay.stop()
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, shutdown)
@@ -406,31 +892,58 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
             if player.process and player.process.poll() is not None:
                 result = player.process.returncode
                 player.process = None
-                if result == 0:
-                    logging.info("VLC finished %s", current_key)
-                    state = {"key": current_key, "status": "completed"}
-                    write_state(state_path, state)
-                    current_key = None
-                    retries = 0
-                else:
-                    logging.error("VLC exited unexpectedly with status %s", result)
-                    if retries >= 2:
-                        logging.error("Playback recovery exhausted for %s", current_key)
-                        state = {"key": current_key, "status": "failed"}
-                        write_state(state_path, state)
+                if current_kind == "movie":
+                    if result == 0:
+                        logging.info("VLC finished %s", current_key)
+                        state = {"key": current_key, "status": "completed", "completedAt": time.time()}
                         current_key = None
+                        retries = 0
+                        write_state(state_path, state)
                     else:
-                        retries += 1
-                        current_offset += max(0, int(time.monotonic() - current_started))
-                        state = {"key": current_key, "status": "playing", "offset": current_offset}
+                        logging.error("VLC exited unexpectedly with status %s", result)
+                        if retries >= 2:
+                            logging.error("Playback recovery exhausted for %s", current_key)
+                            state = {"key": current_key, "status": "failed"}
+                            current_key = None
+                        else:
+                            retries += 1
+                            current_offset += max(0, int(time.monotonic() - current_started))
+                            state = {"key": current_key, "status": "playing", "offset": current_offset}
+                            current_key = None
                         write_state(state_path, state)
-                        current_key = None
+                elif current_kind in ("trailer", "welcome"):
+                    if result != 0:
+                        logging.error("Promo clip exited unexpectedly with status %s: %s",
+                                      result, current_clip.path if current_clip else "")
+                current_kind = None
+                current_clip = None
             if not schedule or time.monotonic() - last_success > int(config["schedule_max_age_seconds"]):
                 logging.warning("No fresh schedule available; not starting another movie")
+                overlay.update()
                 time.sleep(int(config["poll_seconds"]))
                 continue
-            # Do not cut an ongoing movie because the published runtime is short.
             if player.process:
+                now = timestamp_in_timezone(time.time(), schedule.get("timezone") or "America/New_York")
+                active = active_show(schedule, config, now)
+                if current_kind in ("trailer", "welcome"):
+                    if current_clip and time.monotonic() - current_started > current_clip.duration + PROMO_CLIP_GRACE_SECONDS:
+                        logging.error("Promo clip exceeded its measured duration by %s seconds; stopping %s",
+                                      PROMO_CLIP_GRACE_SECONDS, current_clip.path)
+                        player.stop()
+                        current_kind = None
+                        current_clip = None
+                        continue
+                    next_show = countdown_target(schedule, state, active, now)
+                    next_start = parse_show_time(
+                        next_show, "startTime", schedule.get("timezone") or "America/New_York"
+                    ) if next_show else None
+                    remaining = next_start.timestamp() - now.timestamp() if next_start else None
+                    countdown = countdown_label(next_start, now) if remaining is not None and remaining <= 15 * 60 else None
+                    promo_label = promotion_label_for_clip(current_clip, schedule.get("timezone") or "America/New_York") if current_clip else None
+                    overlay.update(countdown, promo_label)
+                    time.sleep(int(config["poll_seconds"]))
+                    continue
+
                 present = any(show_key(s) == current_key and eligible(s) for s in schedule["shows"])
                 if not present:
                     logging.warning("Playing show was removed or closed; stopping playback")
@@ -438,10 +951,10 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                     state = {"key": current_key, "status": "cancelled"}
                     write_state(state_path, state)
                     current_key = None
+                    current_kind = None
                 else:
-                    overlapping = active_show(schedule, config)
-                    if overlapping and show_key(overlapping) != current_key:
-                        overlap_key = show_key(overlapping)
+                    if active and show_key(active) != current_key:
+                        overlap_key = show_key(active)
                         if overlap_warned != overlap_key:
                             logging.warning("Scheduled show %s is waiting for current playback to finish", overlap_key)
                             overlap_warned = overlap_key
@@ -451,20 +964,24 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                         "pid": player.process.pid,
                     }
                     write_state(state_path, state)
+                    overlay.update()
                     time.sleep(int(config["poll_seconds"]))
                     continue
-            show = None
+
+            now = timestamp_in_timezone(time.time(), schedule.get("timezone") or "America/New_York")
+            show = active_show(schedule, config, now)
             if state.get("status") == "playing":
-                timezone_name = schedule.get("timezone") or "America/New_York"
-                now = time.time()
+                now_epoch = now.timestamp()
                 for candidate in schedule["shows"]:
-                    window = show_window(candidate, timezone_name) if eligible(candidate) else None
+                    window = show_window(candidate, schedule.get("timezone") or "America/New_York") if eligible(candidate) else None
                     if (show_key(candidate) == state.get("key") and window
-                            and window[0].timestamp() <= now < window[1].timestamp() + 7200):
+                            and window[0].timestamp() <= now_epoch < window[1].timestamp() + 7200):
                         show = candidate
                         break
-            if not show:
-                show = active_show(schedule, config)
+            if show:
+                key = show_key(show)
+                if key == state.get("key") and state.get("status") in ("completed", "needs_review", "failed", "cancelled"):
+                    show = None
             if show:
                 key = show_key(show)
                 if key != state.get("key") or state.get("status") == "playing":
@@ -473,7 +990,7 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                         retry_key = key
                     window = show_window(show, schedule.get("timezone") or "America/New_York")
                     assert window is not None
-                    elapsed = max(0, int(time.time() - window[0].timestamp()))
+                    elapsed = max(0, int(now.timestamp() - window[0].timestamp()))
                     offset = elapsed if elapsed > 30 else 0
                     if key == state.get("key") and state.get("status") == "playing":
                         offset = max(0, int(state["offset"]))
@@ -488,10 +1005,50 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                         continue
                     player.play(source, offset)
                     current_key = key
+                    current_kind = "movie"
                     current_started = time.monotonic()
                     current_offset = offset
                     state = {"key": key, "status": "playing", "offset": offset, "pid": player.process.pid}
                     write_state(state_path, state)
+                    overlay.update()
+                    time.sleep(int(config["poll_seconds"]))
+                    continue
+
+            target_show, countdown_time, available_seconds, post_show = promotional_context(schedule, state, now)
+            countdown = None
+            if countdown_time:
+                until_start = countdown_time.timestamp() - now.timestamp()
+                if until_start <= 15 * 60:
+                    countdown = countdown_label(countdown_time, now)
+            if target_show and available_seconds > 0:
+                gap_key = ("post|" if post_show else "gap|") + show_key(target_show)
+                promo_progress.begin_gap(gap_key)
+                lineup = build_lineup(
+                    schedule, target_show, now,
+                    Path(config["trailers_folder"]).expanduser(),
+                    Path(config["welcome_clips_folder"]).expanduser(),
+                    config["promo_extensions"], available_seconds, duration_cache.duration,
+                    promo_progress.played,
+                )
+                total_duration = sum(math.ceil(clip.duration) for clip in lineup)
+                target_start = parse_show_time(target_show, "startTime", schedule.get("timezone") or "America/New_York")
+                if post_show:
+                    planned_start = now.timestamp()
+                elif target_start and total_duration:
+                    planned_start = target_start.timestamp() - total_duration
+                else:
+                    planned_start = float("inf")
+                if lineup and now.timestamp() >= planned_start:
+                    current_clip = lineup[0]
+                    promo_progress.mark_started(current_clip.path)
+                    player.play_clip(current_clip.path)
+                    current_kind = current_clip.kind
+                    current_started = time.monotonic()
+                    promo_label = promotion_label_for_clip(current_clip, schedule.get("timezone") or "America/New_York")
+                    overlay.update(countdown, promo_label)
+                    time.sleep(int(config["poll_seconds"]))
+                    continue
+            overlay.update(countdown)
         except Exception:
             logging.exception("Player cycle failed")
         time.sleep(int(config["poll_seconds"]))

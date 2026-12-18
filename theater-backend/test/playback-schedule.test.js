@@ -10,7 +10,7 @@ const db = {
     if (sql.includes('FROM schedule')) {
       return { rows: [{
         id: 1, date: params[0], start_time: '23:30:00', library_id: 'tt1234567',
-        title: 'Overnight Movie', type: 'movie', runtime_min: 120,
+        title: 'Overnight Movie', type: 'movie', runtime_min: 120, is_holiday: true,
       }] };
     }
     if (sql.includes('FROM theater_closures')) return { rows: [] };
@@ -31,12 +31,18 @@ test('playback schedule includes previous day for movies crossing midnight', asy
     const result = await response.json();
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     const expected = new Date(`${today}T12:00:00Z`);
-    expected.setUTCDate(expected.getUTCDate() - 1);
+    expected.setUTCDate(expected.getUTCDate() - 7);
     const previous = expected.toISOString().slice(0, 10);
     assert.equal(result.shows[0].date, previous);
     assert.equal(result.shows[0].endTime, '01:30:00');
-    assert.equal(result.windowDays, 3);
-    assert.ok(calls.every(call => call.params[0] === previous));
+    assert.equal(result.windowDays, 13);
+    assert.equal(result.historyDays, 7);
+    assert.equal(result.futureDays, 5);
+    assert.equal(result.shows[0].isHoliday, true);
+    const future = new Date(`${today}T12:00:00Z`);
+    future.setUTCDate(future.getUTCDate() + 5);
+    const end = future.toISOString().slice(0, 10);
+    assert.ok(calls.every(call => call.params[0] === previous && call.params[1] === end));
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

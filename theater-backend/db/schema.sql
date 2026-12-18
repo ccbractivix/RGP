@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS library (
   custom_art     TEXT,
   version_label  TEXT,
   parent_id      TEXT REFERENCES library(id) ON DELETE SET NULL,
+  is_holiday     BOOLEAN NOT NULL DEFAULT false,
   last_updated   TIMESTAMPTZ DEFAULT NOW()
 );
 
