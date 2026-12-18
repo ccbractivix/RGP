@@ -26,7 +26,7 @@ async function getRange(startDate, endDate) {
             l.type, l.mpaa_rating,
             l.runtime_min, l.genres, l.imdb_rating, l.poster_url,
             l.ticket_url, l.custom_art, l.release_year,
-            l.version_label
+            l.version_label, l.is_holiday
      FROM schedule s JOIN library l ON l.id = s.library_id
      WHERE s.date >= $1 AND s.date <= $2
      ORDER BY s.date, s.start_time`,

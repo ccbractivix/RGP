@@ -572,6 +572,12 @@
           <input type="text" class="form-control" id="edit-version-label" placeholder='e.g. Director&#39;s Cut, Extended Edition' />
           <div class="form-hint">Identifies this version/cut of the title</div>
         </div>
+        <div class="form-row" id="edit-holiday-row">
+          <label style="display:flex;align-items:center;gap:0.5rem;text-transform:none;letter-spacing:normal">
+            <input type="checkbox" id="edit-holiday" />
+            Holiday title (promote trailers up to five days ahead)
+          </label>
+        </div>
         <div class="form-row">
           <label>MPAA Rating <span style="color:var(--text-dim);font-weight:400">(optional)</span></label>
           <input type="text" class="form-control" id="edit-mpaa" placeholder="e.g. PG-13" />
@@ -1119,6 +1125,7 @@
       document.getElementById('edit-title-line2').value = _editItem.title_line2 || '';
       document.getElementById('edit-title-line3').value = _editItem.title_line3 || '';
       document.getElementById('edit-version-label').value = _editItem.version_label || '';
+      document.getElementById('edit-holiday').checked = Boolean(_editItem.is_holiday);
       document.getElementById('edit-mpaa').value = _editItem.mpaa_rating || '';
       document.getElementById('edit-runtime').value = _editItem.runtime_min || '';
       document.getElementById('edit-genres').value = Array.isArray(_editItem.genres) ? _editItem.genres.join(', ') : (_editItem.genres || '');
@@ -1134,6 +1141,7 @@
       document.getElementById('edit-genres-row').style.display = isMovie ? '' : 'none';
       document.getElementById('edit-imdb-row').style.display = isMovie ? '' : 'none';
       document.getElementById('edit-year-row').style.display = isMovie ? '' : 'none';
+      document.getElementById('edit-holiday-row').style.display = isMovie ? '' : 'none';
       document.getElementById('edit-ticket-row').style.display = !isMovie ? '' : 'none';
       document.getElementById('edit-art-row').style.display = !isMovie ? '' : 'none';
 
@@ -1170,6 +1178,7 @@
         payload.genres = document.getElementById('edit-genres').value.trim();
         payload.imdb_rating = document.getElementById('edit-imdb-rating').value.trim() || null;
         payload.release_year = document.getElementById('edit-year').value.trim();
+        payload.is_holiday = document.getElementById('edit-holiday').checked;
       } else {
         payload.title_line2 = document.getElementById('edit-title-line2').value.trim();
         payload.title_line3 = document.getElementById('edit-title-line3').value.trim();
