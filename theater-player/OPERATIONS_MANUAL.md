@@ -33,8 +33,58 @@ guarantee. It ignores live events and shows blocked by a theater closure.
 
 When a show starts, VLC is asked to prefer English audio. VLC may still select
 an unexpected or mislabeled track; verify it manually. The player does not
-configure subtitles or select a specific screen or sound device. Between
-movies, the Mac desktop is visible.
+configure subtitles or select a specific screen or sound device. Depending on
+the schedule and available clips, trailers or welcome clips may play between
+movies; otherwise the Mac desktop is visible.
+
+## Trailers, welcome clips, and countdowns
+
+The clip folders default to `Trailers` and `Welcome Clips` inside
+`movie_folder`; configure `trailers_folder` or `welcome_clips_folder` to use
+different locations. Supported clip formats default to MP4, M4V, and MOV.
+Trailer filenames must contain the movie's IMDb ID, for example
+`[tt1234567] Example Trailer 1.mp4`. Multiple clips can be stored for a title.
+Welcome clip filenames do not need an IMDb ID.
+
+The player promotes a title only before its first scheduled showing in a run.
+A new run starts when the same title has had no showing for at least seven
+calendar days. The promotion window is the next three calendar days, or five
+for a library title marked as a holiday in theater-backend. A promoted title
+must be a future first showing and start within 90 minutes of the upcoming
+movie's scheduled time of day. Do not mark titles as holiday unless they
+should use the longer promotion window.
+
+The player reads clip durations with the native `media-duration` helper and
+caches them by file path and modification metadata. The readiness check
+inspects the clips and reports unreadable durations. It assembles a lineup that
+fits before the next show when possible; each trailer and welcome clip plays
+at most once in a gap. Between scheduled movies, it uses the available gap.
+After the final movie of the day, clips may play for up to 15 minutes. A clip
+may finish after showtime; it is stopped only if it exceeds its measured
+duration by two minutes. The scheduled feature then starts. A late M3U feature
+still follows the existing manual-review rule.
+
+The native playback overlay shows a countdown in the top-left beginning 15
+minutes before a movie, including over the desktop and clips. If a clip is
+still playing at showtime, the countdown changes to **Starting soon**. During
+a movie trailer, the top-right label shows the promoted title's next showing.
+The overlay must be built and configured for the exact projector display name;
+it does not control where VLC places its video.
+
+Build and test the overlay and duration helper on the theater Mac:
+
+```sh
+cd ~/TheaterPlayer
+sh install-trailers.sh
+./playback-overlay --list-displays
+./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME'
+```
+
+Set `overlay_display_name` in `config.json` to the exact unique name reported
+for the projector, then run `python3 theater_player.py --config config.json
+--check`. Install clips only during a coordinated maintenance window. Do not
+restart or update the player during a showing. The playback overlay runs as a
+child of the player; the lightning banner remains a separate service.
 
 ## Cutting credits short with an M3U
 
@@ -103,6 +153,8 @@ memory for up to six hours (configurable). A running movie can finish even
 after that limit, but no new movie starts without a fresh enough schedule.
 The cache does not survive a player restart. Check the logs and backend if the
 network is unavailable; stale schedules may not reflect last-minute changes.
+The player does not shut down the Mac after the last show; configure Mac power
+on/off separately.
 
 ## Start, stop, and diagnose
 

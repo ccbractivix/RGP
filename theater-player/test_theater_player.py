@@ -57,7 +57,13 @@ class PlayerTests(unittest.TestCase):
             config = {"recursive_search": True, "media_extensions": [".mkv"]}
             first = folder / "[tt1234567] first.mkv"
             first.write_bytes(b"video")
+            trailers = folder / "Trailers"
+            trailers.mkdir()
+            (trailers / "[tt1234567] Trailer.mkv").write_bytes(b"trailer")
+            (trailers / "[tt1234567] Trailer.m3u").write_text("#EXTM3U\nmissing.mkv\n")
             self.assertEqual(player.find_movie_file(folder, "tt1234567", config), first)
+            source = player.find_playback_source(folder, "tt1234567", config)
+            self.assertEqual(source.media, first)
             second = folder / "[tt1234567] second.mkv"
             second.write_bytes(b"video")
             with self.assertRaisesRegex(ValueError, "Multiple files"):
@@ -277,6 +283,60 @@ class PlayerTests(unittest.TestCase):
                     player.run(config_path)
                 self.assertEqual(play.call_count, 1)
                 stop.assert_not_called()
+
+    def test_promo_clip_precedes_feature_and_feature_starts_after_clip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            trailers = folder / "Trailers"
+            trailers.mkdir()
+            trailer = trailers / "[tt7654321] Trailer.mp4"
+            trailer.write_bytes(b"trailer")
+            movie_file = folder / "[tt1234567] Movie.mkv"
+            movie_file.write_bytes(b"movie")
+            config_path = folder / "config.json"
+            config_path.write_text(json.dumps({
+                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "schedule_url": "test", "state_file": str(folder / "state.json"),
+                "poll_seconds": 1, "schedule_timeout_seconds": 1,
+            }))
+            feature = movie(date="2026-12-15", startTime="20:05:00", runtimeMin=120)
+            promoted = movie(
+                date="2026-12-16", startTime="20:30:00", runtimeMin=120,
+                libraryId="tt7654321", title="Promoted",
+            )
+            schedule = {"timezone": "America/New_York", "shows": [feature, promoted]}
+            before_show = datetime(2026, 12, 15, 20, 4, 59, tzinfo=TZ)
+            after_show = datetime(2026, 12, 15, 20, 5, 1, tzinfo=TZ)
+            with (
+                patch.object(player, "fetch_json", return_value=schedule),
+                patch.object(player.time, "time", side_effect=[
+                    before_show.timestamp(), before_show.timestamp(),
+                    after_show.timestamp(), after_show.timestamp(),
+                ]),
+                patch.object(player.time, "sleep", side_effect=[None, None, SystemExit]),
+                patch.object(player.signal, "signal"),
+                patch.object(player.DurationCache, "duration", return_value=0.5),
+                patch.object(player.PlaybackOverlay, "update"),
+                patch.object(player.VlcController, "play_clip", autospec=True) as play_clip,
+                patch.object(player.VlcController, "play", autospec=True) as play_movie,
+            ):
+                def start_clip(controller, path):
+                    controller.process = unittest.mock.Mock()
+                    controller.process.pid = 1234
+                    controller.process.returncode = 0
+                    controller.process.poll.side_effect = [None, 0]
+
+                def start_movie(controller, source, offset):
+                    controller.process = unittest.mock.Mock()
+                    controller.process.pid = 5678
+
+                play_clip.side_effect = start_clip
+                play_movie.side_effect = start_movie
+                with self.assertRaises(SystemExit):
+                    player.run(config_path)
+            play_clip.assert_called_once_with(unittest.mock.ANY, trailer)
+            play_movie.assert_called_once()
+            self.assertEqual(play_movie.call_args.args[1].media, movie_file)
 
     def test_restart_after_completed_show_does_not_replay(self):
         with tempfile.TemporaryDirectory() as directory:

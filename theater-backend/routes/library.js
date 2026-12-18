@@ -49,12 +49,15 @@ router.put('/:id', async (req, res) => {
   const { id } = req.params;
   const { title, title_line2, title_line3, mpaa_rating, runtime_min, genres,
           imdb_rating, release_year, poster_url, ticket_url, custom_art,
-          version_label } = req.body;
+          version_label, is_holiday } = req.body;
   try {
     const existing = await db.query('SELECT * FROM library WHERE id = $1', [id]);
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Item not found' });
 
     const item = existing.rows[0];
+    if (is_holiday !== undefined && typeof is_holiday !== 'boolean') {
+      return res.status(400).json({ error: 'is_holiday must be a boolean' });
+    }
     const newTitle = title !== undefined ? title : item.title;
     if (!newTitle || !newTitle.trim()) return res.status(400).json({ error: 'Title is required' });
 
@@ -76,7 +79,7 @@ router.put('/:id', async (req, res) => {
     await db.query(
       `UPDATE library SET title=$2, title_line2=$3, title_line3=$4, mpaa_rating=$5,
        runtime_min=$6, genres=$7, imdb_rating=$8, release_year=$9, poster_url=$10,
-       ticket_url=$11, custom_art=$12, version_label=$13, last_updated=NOW()
+       ticket_url=$11, custom_art=$12, version_label=$13, is_holiday=$14, last_updated=NOW()
        WHERE id=$1`,
       [id, newTitle.trim(),
        title_line2 !== undefined ? (title_line2 || null) : item.title_line2,
@@ -87,7 +90,8 @@ router.put('/:id', async (req, res) => {
        poster_url !== undefined ? (poster_url || null) : item.poster_url,
        ticket_url !== undefined ? (ticket_url || null) : item.ticket_url,
        custom_art !== undefined ? (custom_art || null) : item.custom_art,
-       version_label !== undefined ? (version_label || null) : item.version_label]
+       version_label !== undefined ? (version_label || null) : item.version_label,
+       is_holiday !== undefined ? is_holiday : item.is_holiday]
     );
     const r = await db.query('SELECT * FROM library WHERE id = $1', [id]);
     return res.json(r.rows[0]);

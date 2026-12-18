@@ -2,11 +2,15 @@
   "schedule_url": "https://theater-backend-qf1b.onrender.com/api/schedule/playback",
   "library_api_base": "https://theater-backend-qf1b.onrender.com/api/library",
   "movie_folder": "/Users/theater/Movies/Theater",
+  "trailers_folder": "/Users/theater/Movies/Theater/Trailers",
+  "welcome_clips_folder": "/Users/theater/Movies/Theater/Welcome Clips",
   "vlc_executable": "/Applications/VLC.app/Contents/MacOS/VLC",
+  "overlay_display_name": "27SA2",
   "poll_seconds": 10,
   "schedule_timeout_seconds": 5,
   "schedule_max_age_seconds": 21600,
   "fullscreen": true,
   "recursive_search": true,
-  "media_extensions": [".mp4", ".m4v", ".mov", ".mkv"]
+  "media_extensions": [".mp4", ".m4v", ".mov", ".mkv"],
+  "promo_extensions": [".mp4", ".m4v", ".mov"]
 }
