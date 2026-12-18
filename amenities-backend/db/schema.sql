@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS amenities (
   lightning       BOOLEAN DEFAULT false
 );
 
+CREATE TABLE IF NOT EXISTS lightning_activations (
+  id           BIGSERIAL PRIMARY KEY,
+  activated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS player_clients (
   id             TEXT PRIMARY KEY,
   name           TEXT,
