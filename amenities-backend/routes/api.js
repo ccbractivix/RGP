@@ -1,6 +1,6 @@
 'use strict';
 const express = require('express');
-const { getAllStatus } = require('../services/amenities');
+const { getAllStatus, getLatestLightningActivation } = require('../services/amenities');
 const router = express.Router();
 
 /**
@@ -15,6 +15,17 @@ router.get('/status', async (_req, res) => {
   } catch (e) {
     console.error('[api] /status error:', e);
     return res.status(500).json({ error: 'Failed to load status' });
+  }
+});
+
+router.get('/lightning-activation', async (_req, res) => {
+  try {
+    const activation = await getLatestLightningActivation();
+    res.set('Cache-Control', 'no-store');
+    return res.json({ activation });
+  } catch (e) {
+    console.error('[api] /lightning-activation error:', e);
+    return res.status(500).json({ error: 'Failed to load lightning activation' });
   }
 });
 

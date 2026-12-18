@@ -6,6 +6,7 @@ const {
   VALID_CLOSURE_MINUTES,
   VALID_CLOSURE_TYPES,
   closeAmenity,
+  activateLightning,
   openAmenity,
   updateNow,
   getAllStatus,
@@ -181,9 +182,7 @@ router.post('/lightning', async (req, res) => {
     return res.status(400).json({ error: 'Invalid closure duration' });
   }
   try {
-    for (const id of LIGHTNING_IDS) {
-      await closeAmenity(id, minutes != null ? Number(minutes) : null, true, 'lightning');
-    }
+    await activateLightning(minutes != null ? Number(minutes) : null);
     let command = null;
     if (playerId) {
       command = await queuePlayerCommand(playerId, 'start_lightning_mode', toLightningPayload(minutes), 'lightning');
