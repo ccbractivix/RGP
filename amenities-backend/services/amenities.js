@@ -97,6 +97,12 @@ async function ensureSchema() {
   await db.query(`ALTER TABLE amenities ADD COLUMN IF NOT EXISTS closure_type TEXT`).catch(e => {
     console.warn('[schema] Could not add closure_type column (may already exist):', e.message);
   });
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS lightning_activations (
+      id BIGSERIAL PRIMARY KEY,
+      activated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
 
   // Migrate hours_overrides from old schema (PK: amenity_id, date) to new
   // schema (PK: amenity_id only, persistent overrides).
@@ -271,6 +277,38 @@ async function closeAmenity(id, minutes, isLightning, closureType) {
   `, [id, minutes, closureType || 'close', now, reopenAt, lightningFlag]);
 }
 
+async function activateLightning(minutes) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const now = new Date();
+    const reopenAt = minutes != null ? new Date(now.getTime() + minutes * 60_000) : null;
+    const result = await client.query(`
+      UPDATE amenities
+      SET status = 'closed', closure_minutes = $2, closure_type = 'lightning',
+          closed_at = $3, reopen_at = $4, last_updated_at = NULL, lightning = true
+      WHERE id = ANY($1::text[])
+    `, [LIGHTNING_IDS, minutes, now, reopenAt]);
+    if (result.rowCount !== LIGHTNING_IDS.length) {
+      throw new Error('Cannot activate lightning closure: a lightning-group amenity is missing');
+    }
+    await client.query('INSERT INTO lightning_activations (activated_at) VALUES ($1)', [now]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function getLatestLightningActivation() {
+  const result = await db.query(
+    'SELECT id::text AS id, activated_at FROM lightning_activations ORDER BY id DESC LIMIT 1'
+  );
+  return result.rows[0] || null;
+}
+
 /**
  * Open a single amenity.
  */
@@ -340,6 +378,8 @@ module.exports = {
   autoReopen,
   getAllStatus,
   closeAmenity,
+  activateLightning,
+  getLatestLightningActivation,
   openAmenity,
   updateNow,
   setHoursOverride,

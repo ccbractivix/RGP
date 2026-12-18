@@ -106,6 +106,54 @@ network is unavailable; stale schedules may not reflect last-minute changes.
 
 ## Start, stop, and diagnose
 
+### Lightning banner (supervised trial)
+
+The separate lightning overlay watches the amenities backend's main
+**Lightning Close** button. It shows a red projector banner for six minutes
+from activation, even if the closure is cleared earlier. A new activation
+starts a new six-minute interval. Individual amenity closures and extensions
+do not trigger it. A delayed or failed network connection can delay or miss an
+alert. This is supplementary information, not a substitute for established
+pool-closure or emergency procedures.
+
+The amenities backend must have the lightning-activation endpoint deployed.
+With the projector and splitter connected, compile and list displays:
+
+```sh
+cd ~/TheaterPlayer
+swiftc lightning-overlay.swift -o lightning-overlay
+./lightning-overlay --list-displays
+```
+
+Choose the exact projector display name. Names must be unique; a missing or
+duplicate name is logged and no banner is shown. With staff notified and no
+guests likely to mistake it for a real warning, test it for 20 seconds:
+
+```sh
+./lightning-overlay --test 'EXACT DISPLAY NAME'
+```
+
+Verify the banner is on the projector both over the desktop and over fullscreen
+VLC, without interrupting playback. Then install the independent LaunchAgent:
+
+```sh
+sh install-lightning.sh 'EXACT DISPLAY NAME'
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.rgp.theater-lightning.plist"
+launchctl print "gui/$(id -u)/com.rgp.theater-lightning"
+```
+
+The agent starts at login. To stop it without stopping the movie player:
+
+```sh
+launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.rgp.theater-lightning.plist"
+```
+
+Check `logs/lightning.err.log` for connection or display errors. Confirm that
+the system clock is correct, the Mac is awake and logged in, and the backend is
+reachable. A real, coordinated Lightning Close test is required to verify
+end-to-end activation and timing; the local display test does not contact the
+backend or close amenities. Test again after display or HDMI equipment changes.
+
 From the installation directory:
 
 ```sh
