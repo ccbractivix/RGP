@@ -216,11 +216,11 @@ router.post('/schedule/day', async (req, res) => {
           `UPDATE activities_schedule
              SET start_time = $1, is_all_day = $2, library_id = $3, activity_details = $4::jsonb,
                  status = CASE
-                   WHEN status = 'relocated' AND $5 IS NOT NULL AND relocated_venue IS DISTINCT FROM $5 THEN 'scheduled'
+                   WHEN status = 'relocated' AND $5::text IS NOT NULL AND relocated_venue IS DISTINCT FROM $5 THEN 'scheduled'
                    ELSE status
                  END,
                  relocated_venue = CASE
-                   WHEN status = 'relocated' AND $5 IS NOT NULL AND relocated_venue IS DISTINCT FROM $5 THEN NULL
+                   WHEN status = 'relocated' AND $5::text IS NOT NULL AND relocated_venue IS DISTINCT FROM $5 THEN NULL
                    ELSE relocated_venue
                  END
            WHERE id = $6 AND date = $7`,
@@ -245,6 +245,7 @@ router.post('/schedule/day', async (req, res) => {
     if (e && e.code === '23505') {
       return res.status(409).json({ error: 'Another activity is already scheduled at that time' });
     }
+    console.error('[schedule] Failed to save day:', e);
     return res.status(500).json({ error: 'Failed to save' });
   } finally { client.release(); }
 });
