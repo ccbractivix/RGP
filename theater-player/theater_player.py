@@ -333,7 +333,7 @@ class PlaybackOverlay:
         self.warned = False
         self.state_path = Path(config["playback_overlay_state_file"]).expanduser()
 
-    def update(self, countdown: Optional[str] = None, promo: Optional[str] = None) -> None:
+    def update(self, up_next: Optional[Dict[str, Any]] = None, promo: Optional[str] = None) -> None:
         display_name = str(self.config.get("overlay_display_name") or "").strip()
         if not display_name:
             if not self.warned:
@@ -348,7 +348,7 @@ class PlaybackOverlay:
             return
 
         write_state(self.state_path, {
-            "countdown": countdown or "",
+            "upNext": up_next,
             "promo": promo or "",
             "updatedAt": time.time(),
         })
@@ -374,7 +374,7 @@ class PlaybackOverlay:
                 self.process.wait()
         self.process = None
         if self.state_path.exists():
-            write_state(self.state_path, {"countdown": "", "promo": "", "updatedAt": time.time()})
+            write_state(self.state_path, {"upNext": None, "promo": "", "updatedAt": time.time()})
 
 
 class PromoProgress:
@@ -595,6 +595,41 @@ def countdown_target(
         and show_key(active) == state.get("key")
     )
     return active if active and not active_is_completed else next_scheduled_show(schedule, now)
+
+
+def up_next_state(
+    schedule: Dict[str, Any],
+    state: Dict[str, Any],
+    now: datetime,
+    active: Optional[Dict[str, Any]] = None,
+    playing_clip: bool = False,
+) -> Optional[Dict[str, Any]]:
+    timezone_name = schedule.get("timezone") or "America/New_York"
+    show = countdown_target(schedule, state, active if playing_clip else None, now)
+    if not show:
+        return None
+    start = parse_show_time(show, "startTime", timezone_name)
+    if not start:
+        return None
+    if start.timestamp() > now.timestamp():
+        earlier_today = any(
+            candidate.get("date") == show.get("date")
+            and earlier.timestamp() < start.timestamp()
+            for earlier, _end, candidate in schedule_entries(schedule)
+        )
+        if start.date() != now.date() or not earlier_today:
+            if start.timestamp() - now.timestamp() > 15 * 60:
+                return None
+    elif not playing_clip:
+        return None
+    hour = start.strftime("%I").lstrip("0") or "12"
+    return {
+        "title": str(show.get("title") or ""),
+        "showtime": f"{hour}:{start.strftime('%M %p')}",
+        "startsAt": start.timestamp(),
+        "libraryId": str(show.get("libraryId") or ""),
+        "posterUrl": str(show.get("posterUrl") or ""),
+    }
 
 
 def promotional_context(
@@ -933,14 +968,11 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                         current_kind = None
                         current_clip = None
                         continue
-                    next_show = countdown_target(schedule, state, active, now)
-                    next_start = parse_show_time(
-                        next_show, "startTime", schedule.get("timezone") or "America/New_York"
-                    ) if next_show else None
-                    remaining = next_start.timestamp() - now.timestamp() if next_start else None
-                    countdown = countdown_label(next_start, now) if remaining is not None and remaining <= 15 * 60 else None
+                    up_next = up_next_state(
+                        schedule, state, now, active, playing_clip=True,
+                    )
                     promo_label = promotion_label_for_clip(current_clip, schedule.get("timezone") or "America/New_York") if current_clip else None
-                    overlay.update(countdown, promo_label)
+                    overlay.update(up_next, promo_label)
                     time.sleep(int(config["poll_seconds"]))
                     continue
 
@@ -1014,12 +1046,8 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                     time.sleep(int(config["poll_seconds"]))
                     continue
 
-            target_show, countdown_time, available_seconds, post_show = promotional_context(schedule, state, now)
-            countdown = None
-            if countdown_time:
-                until_start = countdown_time.timestamp() - now.timestamp()
-                if until_start <= 15 * 60:
-                    countdown = countdown_label(countdown_time, now)
+            target_show, _countdown_time, available_seconds, post_show = promotional_context(schedule, state, now)
+            up_next = up_next_state(schedule, state, now)
             if target_show and available_seconds > 0:
                 gap_key = ("post|" if post_show else "gap|") + show_key(target_show)
                 promo_progress.begin_gap(gap_key)
@@ -1047,10 +1075,10 @@ def run_locked(config: Dict[str, Any], state_path: Path) -> int:
                     current_kind = current_clip.kind
                     current_started = time.monotonic()
                     promo_label = promotion_label_for_clip(current_clip, schedule.get("timezone") or "America/New_York")
-                    overlay.update(countdown, promo_label)
+                    overlay.update(up_next, promo_label)
                     time.sleep(int(config["poll_seconds"]))
                     continue
-            overlay.update(countdown)
+            overlay.update(up_next)
         except Exception:
             logging.exception("Player cycle failed")
         time.sleep(int(config["poll_seconds"]))

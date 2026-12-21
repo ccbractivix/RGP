@@ -9,7 +9,7 @@ passed the tests below and the operations guide's three-day trial.
 The player reads the theater-backend playback schedule and launches local
 movie files, trailers, and welcome clips in VLC. It checks scheduled files and
 clip durations on request, and supports a single-movie M3U with optional
-start/stop times as described in the operations manual. Playback countdown and
+start/stop times as described in the operations manual. The Up Next panel and
 trailer labels use a native macOS overlay on the configured projector display.
 A separate lightning overlay requires the updated amenities backend and
 supervised Mac testing. The player does **not** manage projector selection for
@@ -18,8 +18,10 @@ power-on, or shutdown. The readiness check does not inspect codecs or verify
 that sound and picture reach the audience.
 
 Deploy the matching theater-backend changes before using holiday promotions or
-the extended promotion window. Its playback endpoint includes the previous
-seven days so the player can identify a movie's first showing in a run, as
+the extended promotion window. The matching backend also supplies poster URLs
+for the Up Next panel; without them the panel remains text-only. Its playback
+endpoint includes the previous seven days so the player can identify a movie's
+first showing in a run, as
 well as today and the next five days. Stage one does not change the public
 schedule.
 
@@ -72,6 +74,8 @@ schedule.
    ```sh
    sh install-trailers.sh
    ./playback-overlay --list-displays
+   ./playback-overlay --check-countdown
+   ./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME'
    ```
 
    Verify `overlay_display_name` matches exactly. Follow the operations manual

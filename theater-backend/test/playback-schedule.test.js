@@ -11,6 +11,7 @@ const db = {
       return { rows: [{
         id: 1, date: params[0], start_time: '23:30:00', library_id: 'tt1234567',
         title: 'Overnight Movie', type: 'movie', runtime_min: 120, is_holiday: true,
+        poster_url: 'https://example.com/poster.jpg',
       }] };
     }
     if (sql.includes('FROM theater_closures')) return { rows: [] };
@@ -39,6 +40,7 @@ test('playback schedule includes previous day for movies crossing midnight', asy
     assert.equal(result.historyDays, 7);
     assert.equal(result.futureDays, 5);
     assert.equal(result.shows[0].isHoliday, true);
+    assert.equal(result.shows[0].posterUrl, 'https://example.com/poster.jpg');
     const future = new Date(`${today}T12:00:00Z`);
     future.setUTCDate(future.getUTCDate() + 5);
     const end = future.toISOString().slice(0, 10);

@@ -112,6 +112,7 @@ router.get('/schedule/playback', async (_req, res) => {
           endTime: calcEndTime24(row.start_time, row.runtime_min),
           libraryId: row.library_id,
           title: row.title,
+          posterUrl: row.poster_url || '',
           type: row.type,
           runtimeMin: row.runtime_min || null,
           releaseYear: row.release_year || '',

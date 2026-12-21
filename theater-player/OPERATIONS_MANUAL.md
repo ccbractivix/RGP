@@ -64,12 +64,21 @@ may finish after showtime; it is stopped only if it exceeds its measured
 duration by two minutes. The scheduled feature then starts. A late M3U feature
 still follows the existing manual-review rule.
 
-The native playback overlay shows a countdown in the top-left beginning 15
-minutes before a movie, including over the desktop and clips. If a clip is
-still playing at showtime, the countdown changes to **Starting soon**. During
-a movie trailer, the top-right label shows the promoted title's next showing.
-The overlay must be built and configured for the exact projector display name;
-it does not control where VLC places its video.
+The native playback overlay shows an **Up Next** panel in the top-left between
+movies, over the desktop and clips, with the next movie's title, poster,
+showtime, and countdown. It is hidden overnight after the final movie, and
+appears 15 minutes before the first showing. The countdown updates every second
+without additional schedule requests; if a clip is still playing at showtime,
+it changes to **Starts next!** The panel hides when the movie starts. During
+a movie trailer, the top-right label separately shows the promoted title's
+next showing.
+
+The matching backend must provide poster URLs in its playback schedule.
+Posters are downloaded asynchronously and cached in
+`~/Library/Caches/RGP/TheaterPlayer/Posters`; an unavailable poster leaves a
+text-only panel and never blocks movie playback. The overlay must be built and
+configured for the exact projector display name; it does not control where
+VLC places its video. Schedule polling remains unchanged.
 
 Build and test the overlay and duration helper on the theater Mac:
 
@@ -77,12 +86,17 @@ Build and test the overlay and duration helper on the theater Mac:
 cd ~/TheaterPlayer
 sh install-trailers.sh
 ./playback-overlay --list-displays
+./playback-overlay --check-countdown
 ./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME'
 ```
 
 Set `overlay_display_name` in `config.json` to the exact unique name reported
 for the projector, then run `python3 theater_player.py --config config.json
---check`. Install clips only during a coordinated maintenance window. Do not
+--check`. In a supervised test, verify a real poster, the one-second countdown,
+the trailer label and the lightning banner together over fullscreen VLC and
+the desktop, including the transition to **Starts next!** and the feature.
+The local overlay test uses a fictional show and does not check the backend or
+poster. Install updates only during a coordinated maintenance window. Do not
 restart or update the player during a showing. The playback overlay runs as a
 child of the player; the lightning banner remains a separate service.
 

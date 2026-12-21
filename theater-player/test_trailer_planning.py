@@ -105,6 +105,36 @@ class TrailerPlanningTests(unittest.TestCase):
         self.assertEqual(active, completed)
         self.assertEqual(player.countdown_target(schedule, state, active, now), upcoming)
 
+    def test_up_next_covers_between_show_gap_and_waiting_for_a_clip(self):
+        first = scheduled("tt0000001", "2026-01-01", "09:00:00")
+        upcoming = scheduled("tt0000002", "2026-01-01", "12:00:00",
+                             title="Next Movie", posterUrl="https://example.com/poster.jpg")
+        schedule = {"timezone": "America/New_York", "shows": [first, upcoming]}
+        state = {"key": player.show_key(first), "status": "completed"}
+        now = datetime(2026, 1, 1, 10, 0, tzinfo=TZ)
+        details = player.up_next_state(schedule, state, now)
+        self.assertEqual(details["title"], "Next Movie")
+        self.assertEqual(details["showtime"], "12:00 PM")
+        self.assertEqual(details["posterUrl"], "https://example.com/poster.jpg")
+        self.assertEqual(details["startsAt"], datetime(2026, 1, 1, 12, 0, tzinfo=TZ).timestamp())
+        now = datetime(2026, 1, 1, 12, 0, 5, tzinfo=TZ)
+        self.assertEqual(player.up_next_state(schedule, state, now, upcoming, True)["title"], "Next Movie")
+        self.assertIsNone(player.up_next_state(schedule, state, now, upcoming))
+
+    def test_up_next_hidden_overnight_until_fifteen_minutes_before_first_show(self):
+        first = scheduled("tt0000001", "2026-01-02", "09:00:00")
+        schedule = {"timezone": "America/New_York", "shows": [first]}
+        self.assertIsNone(player.up_next_state(schedule, {}, datetime(2026, 1, 1, 22, 0, tzinfo=TZ)))
+        self.assertIsNone(player.up_next_state(schedule, {}, datetime(2026, 1, 2, 8, 44, tzinfo=TZ)))
+        self.assertIsNotNone(player.up_next_state(schedule, {}, datetime(2026, 1, 2, 8, 45, tzinfo=TZ)))
+        first["startTime"] = "00:05:00"
+        self.assertIsNotNone(player.up_next_state(schedule, {}, datetime(2026, 1, 1, 23, 55, tzinfo=TZ)))
+        previous = scheduled("tt0000002", "2026-01-01", "22:00:00")
+        schedule["shows"].insert(0, previous)
+        state = {"key": player.show_key(previous), "status": "completed"}
+        self.assertIsNotNone(player.up_next_state(schedule, state, datetime(2026, 1, 1, 23, 55, tzinfo=TZ),
+                                                  playing_clip=True))
+
     def test_post_show_context_is_limited_to_fifteen_minutes(self):
         completed = scheduled("tt0000001", "2026-01-01", "20:00:00")
         tomorrow = scheduled("tt0000002", "2026-01-02", "20:00:00")

@@ -389,6 +389,52 @@ class PlayerTests(unittest.TestCase):
                     player.run(config_path)
             play_clip.assert_called_once_with(unittest.mock.ANY, trailer)
 
+    def test_up_next_stays_visible_during_overrunning_trailer_then_hides_for_movie(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            trailers = folder / "Trailers"
+            trailers.mkdir()
+            trailer = trailers / "[tt7654321] Trailer.mp4"
+            trailer.write_bytes(b"trailer")
+            (folder / "[tt1234567] Movie.mkv").write_bytes(b"movie")
+            config_path = folder / "config.json"
+            config_path.write_text(json.dumps({
+                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
+            }))
+            feature = movie(date="2026-12-15", startTime="20:05:00", title="Feature")
+            promoted = movie(date="2026-12-16", startTime="20:30:00", libraryId="tt7654321")
+            schedule = {"timezone": "America/New_York", "shows": [feature, promoted]}
+            before = datetime(2026, 12, 15, 20, 4, 59, tzinfo=TZ)
+            after = datetime(2026, 12, 15, 20, 5, 1, tzinfo=TZ)
+            with (
+                patch.object(player, "fetch_json", return_value=schedule),
+                patch.object(player, "timestamp_in_timezone", side_effect=[before, after, after]),
+                patch.object(player.time, "sleep", side_effect=[None, None, SystemExit]),
+                patch.object(player.signal, "signal"),
+                patch.object(player.DurationCache, "duration", return_value=0.5),
+                patch.object(player.PlaybackOverlay, "update", autospec=True) as update,
+                patch.object(player.VlcController, "play_clip", autospec=True) as play_clip,
+                patch.object(player.VlcController, "play", autospec=True) as play_movie,
+            ):
+                def start_clip(controller, path):
+                    controller.process = unittest.mock.Mock(pid=1234, returncode=0)
+                    controller.process.poll.side_effect = [None, 0]
+
+                def start_movie(controller, source, offset):
+                    controller.process = unittest.mock.Mock(pid=5678)
+
+                play_clip.side_effect = start_clip
+                play_movie.side_effect = start_movie
+                with self.assertRaises(SystemExit):
+                    player.run(config_path)
+            self.assertEqual(update.call_args_list[0].args[1]["title"], "Feature")
+            self.assertEqual(update.call_args_list[1].args[1]["title"], "Feature")
+            self.assertEqual(update.call_args_list[1].args[1]["startsAt"],
+                             datetime(2026, 12, 15, 20, 5, tzinfo=TZ).timestamp())
+            self.assertEqual(len(update.call_args_list[-1].args), 1)
+            play_movie.assert_called_once()
+
     def test_restart_after_completed_show_does_not_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
