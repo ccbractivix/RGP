@@ -91,7 +91,8 @@ schedule.
 `install.sh` creates `~/Library/LaunchAgents/com.rgp.theater-player.plist`
 and creates `config.json` only if it does not already exist. Re-run it after
 moving the player directory or changing the Python installation, then restart
-the service. It does not deploy theater-backend.
+the service. The LaunchAgent uses the interactive process type for video
+playback. It does not deploy theater-backend.
 
 See `OPERATIONS_MANUAL.md` in this folder for daily use, recovery, and test
 procedures.

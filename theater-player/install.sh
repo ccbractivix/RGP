@@ -27,6 +27,7 @@ config = {
     "ProgramArguments": [sys.executable, "-u", os.path.join(app_dir, "theater_player.py"),
                          "--config", os.path.join(app_dir, "config.json")],
     "WorkingDirectory": app_dir,
+    "ProcessType": "Interactive",
     "RunAtLoad": True,
     "KeepAlive": True,
     "StandardOutPath": os.path.join(app_dir, "logs", "launchd.out.log"),

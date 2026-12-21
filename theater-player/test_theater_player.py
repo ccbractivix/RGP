@@ -2,6 +2,9 @@ import contextlib
 import http.server
 import io
 import json
+import os
+import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +33,25 @@ def movie(**changes):
 
 
 class PlayerTests(unittest.TestCase):
+    def test_installer_sets_interactive_process_type_and_preserves_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / "player"
+            app.mkdir()
+            shutil.copy(Path(__file__).with_name("install.sh"), app / "install.sh")
+            config = app / "config.json"
+            config.write_text('{"existing": true}\n')
+            subprocess.run(
+                ["sh", str(app / "install.sh")],
+                env={**os.environ, "HOME": str(root)},
+                check=True, capture_output=True, text=True,
+            )
+            plist = root / "Library/LaunchAgents/com.rgp.theater-player.plist"
+            with plist.open("rb") as f:
+                agent = plistlib.load(f)
+            self.assertEqual(agent["ProcessType"], "Interactive")
+            self.assertEqual(json.loads(config.read_text()), {"existing": True})
+
     def test_midnight_and_closures(self):
         show = movie()
         schedule = {"timezone": "America/New_York", "shows": [show]}
