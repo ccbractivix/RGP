@@ -11,8 +11,22 @@ struct UpNext: Decodable {
 
 struct OverlayState: Decodable {
     let upNext: UpNext?
-    let promo: String?
+    let promo: Promotion?
     let updatedAt: TimeInterval?
+}
+
+struct Promotion: Decodable {
+    let title: String
+    let showing: String
+}
+
+struct LightningState: Decodable {
+    let displayName: String
+    let expiresAt: TimeInterval
+}
+
+func isLightningActive(_ state: LightningState, displayName: String, now: TimeInterval) -> Bool {
+    state.displayName == displayName && state.expiresAt > now
 }
 
 struct CachedPoster: Codable {
@@ -41,7 +55,9 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
     private var titleLabel: NSTextField?
     private var showtimeLabel: NSTextField?
     private var countdownLabel: NSTextField?
-    private var promoLabel: NSTextField?
+    private var promoBand: NSView?
+    private var promoTitleLabel: NSTextField?
+    private var promoShowingLabel: NSTextField?
     private var posterView: NSImageView?
     private var timer: Timer?
     private var startTime = Date()
@@ -51,6 +67,9 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
     private var posterLoading = false
     private let posterCache = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Caches/RGP/TheaterPlayer/Posters", isDirectory: true)
+    private let lightningDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/RGP/TheaterPlayer/Lightning", isDirectory: true)
+    private var lightningErrors = Set<String>()
 
     init(statePath: URL?, displayName: String, testMode: Bool = false) {
         self.statePath = statePath
@@ -72,7 +91,8 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
             let example = UpNext(title: "Example Movie", showtime: "3:15 PM",
                                  startsAt: startTime.timeIntervalSince1970 + 450,
                                  libraryId: "", posterUrl: "")
-            render(upNext: example, promo: "Next showing: Saturday at 3:15 PM")
+            render(upNext: example, promo: Promotion(title: "Home Alone",
+                                                    showing: "Next Showing: Saturday 3:15 PM"))
             if Date().timeIntervalSince(startTime) >= 20 { NSApp.terminate(nil) }
             return
         }
@@ -87,8 +107,31 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         render(upNext: state.upNext, promo: state.promo)
     }
 
-    private func render(upNext: UpNext?, promo: String?) {
-        guard upNext != nil || promo?.isEmpty == false else {
+    private func lightningActive() -> Bool {
+        let now = Date().timeIntervalSince1970
+        var active = false
+        for name in ["active.json", "test.json"] {
+            let file = lightningDirectory.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                lightningErrors.remove(name)
+                continue
+            }
+            do {
+                let state = try JSONDecoder().decode(LightningState.self, from: Data(contentsOf: file))
+                lightningErrors.remove(name)
+                if isLightningActive(state, displayName: displayName, now: now) { active = true }
+            } catch {
+                if lightningErrors.insert(name).inserted {
+                    NSLog("Unable to read lightning state %@: %@", file.path, error.localizedDescription)
+                }
+            }
+        }
+        return active
+    }
+
+    private func render(upNext: UpNext?, promo: Promotion?) {
+        let showPromo = promo != nil && !lightningActive()
+        guard upNext != nil || showPromo else {
             window?.orderOut(nil)
             return
         }
@@ -117,7 +160,7 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         let margin = max(24, frame.width * 0.025)
         let topMargin = max(24, frame.height * 0.04)
         let cardHeight = max(180, frame.height * 0.22)
-        let cardWidth = frame.width * 0.44
+        let cardWidth = frame.width * 0.33
         let top = frame.height - topMargin
         card?.frame = NSRect(x: margin, y: top - cardHeight, width: cardWidth, height: cardHeight)
         card?.isHidden = upNext == nil
@@ -131,10 +174,15 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         titleLabel?.frame = NSRect(x: textX, y: cardHeight * 0.42, width: textWidth, height: cardHeight * 0.34)
         showtimeLabel?.frame = NSRect(x: textX, y: cardHeight * 0.24, width: textWidth, height: cardHeight * 0.16)
         countdownLabel?.frame = NSRect(x: textX, y: cardHeight * 0.06, width: textWidth, height: cardHeight * 0.16)
-        promoLabel?.frame = NSRect(x: frame.width * 0.53, y: top - max(56, frame.height * 0.075),
-                                   width: frame.width * 0.44 - margin, height: max(56, frame.height * 0.075))
-        promoLabel?.stringValue = promo ?? ""
-        promoLabel?.isHidden = promo?.isEmpty != false
+        let bandHeight = frame.height * 0.125
+        promoBand?.frame = NSRect(x: 0, y: 0, width: frame.width, height: bandHeight)
+        promoBand?.isHidden = !showPromo
+        promoTitleLabel?.frame = NSRect(x: margin, y: bandHeight * 0.51,
+                                        width: frame.width - margin * 2, height: bandHeight * 0.40)
+        promoShowingLabel?.frame = NSRect(x: margin, y: bandHeight * 0.09,
+                                          width: frame.width - margin * 2, height: bandHeight * 0.40)
+        promoTitleLabel?.stringValue = promo?.title ?? ""
+        promoShowingLabel?.stringValue = promo?.showing ?? ""
         window?.setFrame(frame, display: true)
         if window?.isVisible == false { window?.orderFrontRegardless() }
     }
@@ -163,12 +211,21 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
             background.addSubview(view)
         }
         card = background
-        promoLabel = makeLabel(size: 28, weight: .semibold)
-        promoLabel?.alignment = .right
-        promoLabel?.backgroundColor = NSColor.black.withAlphaComponent(0.72)
-        promoLabel?.drawsBackground = true
+        let band = NSView()
+        band.wantsLayer = true
+        band.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        promoTitleLabel = makeLabel(size: 28, weight: .bold)
+        if let font = promoTitleLabel?.font {
+            promoTitleLabel?.font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+        }
+        promoShowingLabel = makeLabel(size: 24, weight: .regular)
+        promoTitleLabel?.alignment = .center
+        promoShowingLabel?.alignment = .center
+        band.addSubview(promoTitleLabel!)
+        band.addSubview(promoShowingLabel!)
+        promoBand = band
         panel.contentView?.addSubview(background)
-        panel.contentView?.addSubview(promoLabel!)
+        panel.contentView?.addSubview(band)
         window = panel
     }
 
@@ -244,6 +301,10 @@ if arguments.count == 2 && arguments[1] == "--list-displays" {
     precondition(countdownText(startsAt: 3599, now: 0) == "Starts in 59:59")
     precondition(countdownText(startsAt: 0, now: 0) == "Starts next!")
     precondition(countdownText(startsAt: 0, now: 1) == "Starts next!")
+    let lightning = LightningState(displayName: "Projector", expiresAt: 100)
+    precondition(isLightningActive(lightning, displayName: "Projector", now: 99))
+    precondition(!isLightningActive(lightning, displayName: "Projector", now: 100))
+    precondition(!isLightningActive(lightning, displayName: "Other", now: 99))
     print("Countdown checks passed")
 } else if arguments.count == 3 && arguments[1] == "--test" {
     let app = NSApplication.shared

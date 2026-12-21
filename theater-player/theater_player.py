@@ -333,7 +333,7 @@ class PlaybackOverlay:
         self.warned = False
         self.state_path = Path(config["playback_overlay_state_file"]).expanduser()
 
-    def update(self, up_next: Optional[Dict[str, Any]] = None, promo: Optional[str] = None) -> None:
+    def update(self, up_next: Optional[Dict[str, Any]] = None, promo: Optional[Dict[str, str]] = None) -> None:
         display_name = str(self.config.get("overlay_display_name") or "").strip()
         if not display_name:
             if not self.warned:
@@ -349,7 +349,7 @@ class PlaybackOverlay:
 
         write_state(self.state_path, {
             "upNext": up_next,
-            "promo": promo or "",
+            "promo": promo,
             "updatedAt": time.time(),
         })
         if self.process and self.process.poll() is None:
@@ -374,7 +374,7 @@ class PlaybackOverlay:
                 self.process.wait()
         self.process = None
         if self.state_path.exists():
-            write_state(self.state_path, {"upNext": None, "promo": "", "updatedAt": time.time()})
+            write_state(self.state_path, {"upNext": None, "promo": None, "updatedAt": time.time()})
 
 
 class PromoProgress:
@@ -561,7 +561,7 @@ def format_next_show(show: Dict[str, Any], timezone_name: str) -> Optional[str]:
     if not start:
         return None
     hour = start.strftime("%I").lstrip("0") or "12"
-    return f"Next showing: {start.strftime('%A')} at {hour}:{start.strftime('%M %p')}"
+    return f"Next Showing: {start.strftime('%A')} {hour}:{start.strftime('%M %p')}"
 
 
 def schedule_entries(schedule: Dict[str, Any]) -> list[tuple[datetime, datetime, Dict[str, Any]]]:
@@ -688,10 +688,13 @@ def promotional_context(
     return None, upcoming[0] if upcoming else None, 0, False
 
 
-def promotion_label_for_clip(clip: PromoClip, timezone_name: str) -> Optional[str]:
+def promotion_label_for_clip(clip: PromoClip, timezone_name: str) -> Optional[Dict[str, str]]:
     if clip.kind != "trailer" or not clip.next_show:
         return None
-    return format_next_show(clip.next_show, timezone_name)
+    showing = format_next_show(clip.next_show, timezone_name)
+    if not showing:
+        return None
+    return {"title": clip.title, "showing": showing}
 
 
 class VlcController:

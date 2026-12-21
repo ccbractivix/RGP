@@ -10,7 +10,7 @@ The player reads the theater-backend playback schedule and launches local
 movie files, trailers, and welcome clips in VLC. It checks scheduled files and
 clip durations on request, and supports a single-movie M3U with optional
 start/stop times as described in the operations manual. The Up Next panel and
-trailer labels use a native macOS overlay on the configured projector display.
+trailer information use a native macOS overlay on the configured projector display.
 A separate lightning overlay requires the updated amenities backend and
 supervised Mac testing. The player does **not** manage projector selection for
 VLC, remote controls, backups, downloads, camera images, email, iMessage,
@@ -79,7 +79,9 @@ schedule.
    ```
 
    Verify `overlay_display_name` matches exactly. Follow the operations manual
-   to test the overlay and install trailer assets.
+   to test the overlay and install trailer assets. The updated lightning
+   overlay must also be installed for the bottom trailer band to hide during
+   lightning alerts; update the player and its playback overlay together.
 6. During an agreed test period, run `./start.sh`, then `./status.sh`. Inspect
    `logs/launchd.out.log` and `logs/launchd.err.log`. Use `./stop.sh` to stop.
    The service controls its own VLC process; close any unrelated VLC playback

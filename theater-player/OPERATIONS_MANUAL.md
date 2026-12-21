@@ -70,8 +70,16 @@ showtime, and countdown. It is hidden overnight after the final movie, and
 appears 15 minutes before the first showing. The countdown updates every second
 without additional schedule requests; if a clip is still playing at showtime,
 it changes to **Starts next!** The panel hides when the movie starts. During
-a movie trailer, the top-right label separately shows the promoted title's
-next showing.
+a movie trailer, a band across the bottom separately shows the promoted
+movie's title and next showing. It may obscure subtitles.
+
+The updated lightning overlay takes priority and hides the trailer band while
+an alert is active. Both native overlays must be updated for this coordination;
+the lightning service remains independent. They exchange the display name and
+alert expiry through `~/Library/Caches/RGP/TheaterPlayer/Lightning`. A stale
+state expires automatically, including after a crash. Errors are logged in
+the respective overlay logs. Lightning alerts are supplementary and do not
+replace pool-closure procedures.
 
 The matching backend must provide poster URLs in its playback schedule.
 Posters are downloaded asynchronously and cached in
@@ -93,8 +101,9 @@ sh install-trailers.sh
 Set `overlay_display_name` in `config.json` to the exact unique name reported
 for the projector, then run `python3 theater_player.py --config config.json
 --check`. In a supervised test, verify a real poster, the one-second countdown,
-the trailer label and the lightning banner together over fullscreen VLC and
+the trailer band and the lightning banner together over fullscreen VLC and
 the desktop, including the transition to **Starts next!** and the feature.
+Confirm the trailer band disappears during the alert and returns afterward.
 The local overlay test uses a fictional show and does not check the backend or
 poster. Install updates only during a coordinated maintenance window. Do not
 restart or update the player during a showing. The playback overlay runs as a
@@ -200,7 +209,10 @@ guests likely to mistake it for a real warning, test it for 20 seconds:
 ```
 
 Verify the banner is on the projector both over the desktop and over fullscreen
-VLC, without interrupting playback. Then install the independent LaunchAgent:
+VLC, without interrupting playback. When testing with the playback overlay,
+confirm the trailer band hides for the 20-second test and reappears afterward.
+The test shares alert state with the playback overlay and does not clear a real
+alert. Then install the independent LaunchAgent:
 
 ```sh
 sh install-lightning.sh 'EXACT DISPLAY NAME'

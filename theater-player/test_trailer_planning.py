@@ -92,8 +92,15 @@ class TrailerPlanningTests(unittest.TestCase):
         self.assertEqual(player.countdown_label(start, start + timedelta(seconds=1)), "Starting soon")
         self.assertEqual(
             player.format_next_show(scheduled("tt0000002", "2026-01-02", "15:15:00"), "America/New_York"),
-            "Next showing: Friday at 3:15 PM",
+            "Next Showing: Friday 3:15 PM",
         )
+        promoted = scheduled("tt0000002", "2026-01-02", "15:15:00", title="Home Alone")
+        trailer = player.PromoClip(path=Path("trailer.mp4"), duration=60, kind="trailer",
+                                  title="Home Alone", next_show=promoted)
+        self.assertEqual(player.promotion_label_for_clip(trailer, "America/New_York"),
+                         {"title": "Home Alone", "showing": "Next Showing: Friday 3:15 PM"})
+        welcome = player.PromoClip(path=Path("welcome.mp4"), duration=60, kind="welcome")
+        self.assertIsNone(player.promotion_label_for_clip(welcome, "America/New_York"))
 
     def test_promo_countdown_skips_completed_show_still_in_its_scheduled_window(self):
         completed = scheduled("tt0000001", "2026-01-01", "20:00:00")
