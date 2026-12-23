@@ -241,6 +241,27 @@ The slide expires at noon on the checkout date. It doesn't auto-remove from the 
 
 **Access:** Log in with the theater admin passphrase (set in `ADMIN_PASSPHRASE` on Render)
 
+### Manager dashboard
+
+In the admin panel, select **Manager dashboard**, or open
+`https://theater-backend-qf1b.onrender.com/admin-ui/manager.html` after signing
+in. It is a read-only schedule view; the existing admin passphrase and session
+apply. Use **Previous day**, **Next day**, or **Today** to browse the date
+window (seven calendar days before through seven after today). Dates and times
+are always interpreted in the theater's `America/New_York` timezone, not the
+phone's timezone.
+The manager page has no editing controls, but the shared admin login still
+grants the existing editing privileges elsewhere in the admin panel.
+
+“Scheduled now” and “Next scheduled” are estimates from the saved schedule and
+known runtimes, not a live playback monitor. An unknown runtime has no
+estimated end and is not treated as currently in progress. A movie that began
+the previous day can appear in the current-status area if its known interval
+continues into today. Closures suppress current/next claims. The page refreshes
+automatically while open and has a **Refresh schedule** button; after a failed
+refresh, retained information is marked stale. If the login session expires,
+sign in again.
+
 ### Display pages
 
 | Page | URL | Audience |

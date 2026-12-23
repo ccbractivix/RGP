@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trailer management · Theater</title>
+  <style>
+    :root{font:16px/1.45 system-ui,sans-serif;color:#17212b;background:#f3f5f7}
+    body{max-width:1000px;margin:auto;padding:1rem}
+    h1,h2{color:#17212b} section{background:white;border-radius:10px;padding:1rem;margin:1rem 0}
+    label{display:inline-flex;gap:.5rem;align-items:center;margin:.35rem}
+    input,select,button{font:inherit;padding:.55rem;border:1px solid #8794a1;border-radius:6px}
+    button{background:#17212b;color:white;cursor:pointer} button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #d99000}
+    table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:.6rem;border-bottom:1px solid #dce1e6;overflow-wrap:anywhere}
+    .table-wrap{overflow-x:auto}.muted{color:#52606d}.error{color:#a32222}.good{color:#176b3a}
+    @media(max-width:600px){body{padding:.65rem}section{padding:.7rem}th,td{padding:.45rem}}
+  </style>
+</head>
+<body>
+  <p><a href="/admin-ui/dashboard.html">← Admin dashboard</a></p>
+  <h1>Trailer management</h1>
+  <p class="muted">Inventory syncs from the theater player. New clips are not approved for children. Missing or unreadable clips never play.</p>
+  <div id="status" role="status" aria-live="polite"></div>
+  <section>
+    <h2>Title restriction</h2>
+    <label for="title">Movie</label><select id="title"></select>
+    <label><input id="kid-only" type="checkbox"> Kid-friendly trailers only</label>
+    <button id="save-title">Save title setting</button>
+    <p class="muted">This setting is shared by every edition/version of the movie.</p>
+  </section>
+  <section>
+    <h2>Daily main feature</h2>
+    <label for="feature-date">Show date</label><input id="feature-date" type="date">
+    <label for="feature-show">Main-feature showing</label><select id="feature-show"></select>
+    <button id="save-feature">Save main feature</button>
+    <p class="muted">The main-feature trailer is reserved as the last trailer before other movies when eligible and when it fits.</p>
+  </section>
+  <section>
+    <h2>Trailer inventory</h2>
+    <p id="inventory-time" class="muted"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Movie</th><th>File</th><th>Duration</th><th>Availability</th><th>Child approved</th><th>Disabled</th><th>Save</th></tr></thead>
+      <tbody id="clips"></tbody>
+    </table></div>
+  </section>
+<script>
+const $ = id => document.getElementById(id);
+let titles = [], shows = [], clips = [], csrfToken = '', featureLoadId = 0;
+function message(text, error=false){$('status').textContent=text;$('status').className=error?'error':'good';}
+async function request(url, options={}) {
+  const response=await fetch(url,{credentials:'same-origin',...options});
+  if(response.status===401){location.href='/admin-ui/login.html';throw new Error('Session expired. Sign in again.');}
+  const body=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(body.error||`Request failed (${response.status})`);
+  return body;
+}
+async function load(){
+  try{
+    const [token, titleRows, inventory]=await Promise.all([
+      request('/admin/csrf-token'),request('/admin/trailers/titles'),
+      request('/admin/trailers')
+    ]);
+    csrfToken=token.csrfToken;titles=titleRows;clips=inventory.clips;
+    $('title').replaceChildren(...titles.map(t=>{const o=document.createElement('option');o.value=t.id;o.textContent=t.title;return o;}));
+    if(titles.length)selectTitle();
+    $('inventory-time').textContent=inventory.lastInventoryAt
+      ? `${inventory.offline?'OFFLINE / STALE — ':''}${inventory.scanComplete?'Complete':'Incomplete'} inventory received ${new Date(inventory.lastInventoryAt).toLocaleString('en-US',{timeZone:'America/New_York'})} (theater time).`
+      : 'OFFLINE — No player inventory has been received.';
+    renderClips();loadFeature().catch(e=>message(e.message,true));
+  }catch(e){message(e.message,true);}
+}
+function selectTitle(){
+  const t=titles.find(x=>x.id===$('title').value)||titles[0];
+  if(t){$('title').value=t.id;$('kid-only').checked=!!t.kidFriendlyTrailersOnly;}
+}
+function renderClips(){
+  const tbody=$('clips');tbody.replaceChildren();
+  for(const clip of clips){
+    const row=document.createElement('tr');
+    const values=[clip.title||clip.libraryId||'Unknown title',clip.filename,
+      clip.durationSec?`${Math.round(clip.durationSec)} sec`:'Unknown',
+      clip.state==='missing'?'Missing':clip.state==='unreadable'?'Unreadable':'Available'];
+    for(const text of values){const td=document.createElement('td');td.textContent=text;row.append(td);}
+    for(const [field,label] of [['childApproved','Approve for children'],['disabled','Disable trailer']]){
+      const td=document.createElement('td'),input=document.createElement('input');
+      input.type='checkbox';input.checked=!!clip[field];input.setAttribute('aria-label',`${label}: ${clip.filename}`);
+      td.append(input);row.append(td);
+    }
+    const button=document.createElement('button');button.textContent='Save';
+    button.addEventListener('click',async()=>{
+      const inputs=row.querySelectorAll('input');
+      try{await request(`/admin/trailers/${clip.clipId}`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({childApproved:inputs[0].checked,disabled:inputs[1].checked})});message(`Saved ${clip.filename}`);}
+      catch(e){message(e.message,true);}
+    });
+    const save=document.createElement('td');save.append(button);row.append(save);tbody.append(row);
+  }
+}
+async function loadFeature(){
+  const date=$('feature-date').value;
+  const loadId=++featureLoadId;
+  $('save-feature').disabled=true;
+  $('feature-show').replaceChildren(new Option('Loading showings…',''));
+  if(!date){$('feature-show').replaceChildren(new Option('No main feature',''));return;}
+  const parsed=new Date(`${date}T12:00:00Z`);
+  parsed.setUTCDate(parsed.getUTCDate()-((parsed.getUTCDay()+6)%7));
+  const week=parsed.toISOString().slice(0,10);
+  const [weekData,selected]=await Promise.all([
+    request(`/admin/schedule/${week}`),request(`/admin/trailers/main-feature/${date}`)
+  ]);
+  if(loadId!==featureLoadId)return;
+  const dayShows=(weekData.find(day=>day.date===date)?.shows||[]).filter(s=>s.type==='movie');
+  const options=dayShows.map(s=>{
+    const start=String(s.start_time);
+    return {value:`${s.library_id}|${start}`,label:`${start.slice(0,5)} · ${s.title}`,selected:selected&&selected.libraryId===s.library_id&&selected.startTime===start};
+  });
+  const selectedOption=options.find(o=>o.selected);
+  $('feature-show').replaceChildren(new Option('No main feature',''),...options.map(o=>new Option(o.label,o.value)));
+  if(selectedOption)$('feature-show').value=selectedOption.value;
+  $('save-feature').disabled=false;
+}
+function theaterToday(){
+  return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+}
+$('title').addEventListener('change',selectTitle);
+$('feature-date').value=theaterToday();
+$('feature-date').addEventListener('change',()=>loadFeature().catch(e=>message(e.message,true)));
+$('save-title').addEventListener('click',async()=>{
+  try{const id=$('title').value;await request(`/admin/trailers/title/${encodeURIComponent(id)}`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({kidFriendlyTrailersOnly:$('kid-only').checked})});titles=await request('/admin/trailers/titles');selectTitle();message('Title setting saved.');}
+  catch(e){message(e.message,true);}
+});
+$('save-feature').addEventListener('click',async()=>{
+  const value=$('feature-show').value;
+  const [libraryId,startTime]=value?value.split('|'):[null,null];
+  try{await request(`/admin/trailers/main-feature/${$('feature-date').value}`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({libraryId,startTime})});await loadFeature();message('Main feature saved.');}
+  catch(e){message(e.message,true);}
+});
+load();
+</script>
+</body>
+</html>
