@@ -288,6 +288,23 @@ public schedule will not automatically change for a manual delay or restart.
 
 ## Hardware trial
 
+During a coordinated test window, `supervised-transition-test.py` can play one
+trailer and the beginning of a movie using a temporary local schedule and
+settings. It copies the trailer to a temporary directory, references the movie
+without copying it, and stops its test player after the movie starts. It does
+not modify the live schedule, configuration, or player state. The live player
+may still start VLC at any time, so arrange a window with no scheduled playback.
+Build the helpers first, then run:
+
+```sh
+python3 supervised-transition-test.py --trailer '/path/to/trailer.mp4' \
+  --movie '/path/to/movie.mp4' --display 'EXACT PROJECTOR DISPLAY NAME'
+```
+
+The test uses the VLC executable configured in `~/TheaterPlayer/config.json`.
+It does not verify the real backend's inventory or approvals, welcome clips,
+fullscreen placement, or lightning alerts.
+
 Before unattended use, run at least three days of scheduled tests and keep a
 record of scheduled versus actual start, full-screen placement, audio and
 subtitle selection, finish time, and any intervention. Include:

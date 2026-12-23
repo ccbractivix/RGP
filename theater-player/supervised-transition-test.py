@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Run one temporary trailer-to-movie test without changing the live player."""
+
+import argparse
+import http.server
+import json
+import math
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from theater_player import clip_identity
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--trailer", type=Path, required=True)
+    parser.add_argument("--movie", type=Path, required=True)
+    parser.add_argument("--display", required=True)
+    args = parser.parse_args()
+    app = Path(__file__).resolve().parent
+    config = json.loads((Path.home() / "TheaterPlayer/config.json").read_text())
+    vlc = config["vlc_executable"]
+    if not args.trailer.is_file() or not args.movie.is_file():
+        raise ValueError("The test trailer and movie must both exist")
+    if args.trailer.suffix.lower() not in (".mp4", ".m4v", ".mov"):
+        raise ValueError("Test trailer must be an MP4, M4V, or MOV file")
+    if subprocess.run(["pgrep", "-if", "VLC.app/Contents/MacOS/VLC"],
+                      capture_output=True, check=False).returncode == 0:
+        raise RuntimeError("VLC is already running; test cancelled")
+    duration = float(subprocess.check_output([str(app / "media-duration"), str(args.trailer)], text=True))
+    if not math.isfinite(duration) or not 1 <= duration <= 240:
+        raise ValueError("Test trailer must be between 1 and 240 seconds")
+    if args.trailer.stat().st_size > 1024 * 1024 * 1024:
+        raise ValueError("Test trailer exceeds the 1 GiB limit")
+
+    with tempfile.TemporaryDirectory(prefix="theater-transition-test-") as directory:
+        root = Path(directory)
+        movies = root / "Movies"
+        trailers = movies / "Trailers"
+        welcome = movies / "Welcome Clips"
+        trailers.mkdir(parents=True)
+        welcome.mkdir()
+        clip = trailers / f"[tt9999998] Test Trailer{args.trailer.suffix}"
+        shutil.copy2(args.trailer, clip)
+        (movies / f"[tt9999999] Test Movie{args.movie.suffix}").symlink_to(args.movie.resolve())
+        identity = clip_identity(clip)
+        tz = ZoneInfo("America/New_York")
+        start = datetime.fromtimestamp(time.time() + max(math.ceil(duration) + 35, 70), tz).replace(microsecond=0)
+        promoted = start + timedelta(hours=1)
+
+        def show(when, library_id, title):
+            return {"date": when.strftime("%Y-%m-%d"), "startTime": when.strftime("%H:%M:%S"),
+                    "runtimeMin": 120, "libraryId": library_id, "title": title,
+                    "blockedByClosure": False}
+
+        schedule = {"timezone": "America/New_York", "shows": [
+            show(start, "tt9999999", "Transition Test Movie"),
+            show(promoted, "tt9999998", "GOAT Trailer Test"),
+        ]}
+        settings = {
+            "titles": [{"id": "tt9999999", "kidFriendlyTrailersOnly": True}],
+            "clips": [{"clipId": identity, "state": "available", "disabled": False,
+                       "childApproved": True}],
+            "mainFeatures": [],
+        }
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, _format, *unused):
+                pass
+
+            def reply(self, body):
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self.reply(schedule if self.path == "/schedule" else settings)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.reply({"ok": True})
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        test_config = {
+            "movie_folder": str(movies), "vlc_executable": vlc,
+            "schedule_url": base + "/schedule", "trailer_settings_url": base + "/settings",
+            "trailer_inventory_url": base + "/inventory", "player_sync_token": "local-test",
+            "poll_seconds": 1, "schedule_timeout_seconds": 5, "fullscreen": False,
+            "overlay_display_name": args.display, "playback_overlay_executable": str(app / "playback-overlay"),
+            "media_duration_executable": str(app / "media-duration"),
+        }
+        config_path = root / "config.json"
+        config_path.write_text(json.dumps(test_config))
+        if subprocess.run(["pgrep", "-if", "VLC.app/Contents/MacOS/VLC"],
+                          capture_output=True, check=False).returncode == 0:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+            raise RuntimeError("VLC started while preparing the test; test cancelled")
+        print(f"Simulated showtime: {start.strftime('%I:%M:%S %p')}. The test stops after the movie starts.",
+              flush=True)
+        movie_started = threading.Event()
+        trailer_started = threading.Event()
+        process = None
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-u", str(app / "theater_player.py"), "--config", str(config_path)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+
+            def read_output():
+                for line in process.stdout:
+                    print(line, end="", flush=True)
+                    if "Starting trailer clip:" in line:
+                        trailer_started.set()
+                    if "Starting VLC at " in line:
+                        movie_started.set()
+
+            reader = threading.Thread(target=read_output, daemon=True)
+            reader.start()
+            deadline = time.monotonic() + max(duration + 85, 120)
+            while not movie_started.wait(0.25):
+                if process.poll() is not None:
+                    raise RuntimeError(f"Test player exited unexpectedly: {process.returncode}")
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Timed out waiting for the test movie")
+            if not trailer_started.is_set():
+                raise RuntimeError("Movie started without the test trailer")
+            print("Test movie started; stopping the isolated test in 10 seconds.", flush=True)
+            time.sleep(10)
+        finally:
+            try:
+                if process and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=20)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                        raise RuntimeError("Test player did not stop cleanly; check for an orphaned VLC process")
+            finally:
+                server.shutdown()
+                server.server_close()
+                server_thread.join()
+        print("Isolated transition test stopped.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Test failed: {error}", file=sys.stderr)
+        raise SystemExit(1)
