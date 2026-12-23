@@ -117,6 +117,10 @@ must be verified on the theater Mac before relying on this handoff.
 The native playback overlay shows the Up Next card over the desktop and clips
 between movies, or beginning 15 minutes before the first movie of the day. If
 a clip is still playing at showtime, the countdown changes to **Starts next!**.
+When the movie runtime is known, the card also shows an estimated end based on
+the showtime and runtime. It adjusts if the current clip is expected to delay
+the start; an end after midnight is marked with the number of days later.
+The actual end may differ, especially when using an M3U.
 During a movie trailer, a bottom band shows the promoted title's next showing;
 the lightning alert takes priority over that band.
 The overlay must be built and configured for the exact projector display name;

@@ -5,6 +5,7 @@ struct UpNext: Decodable {
     let title: String
     let showtime: String
     let startsAt: TimeInterval
+    let estimatedEnd: String?
     let libraryId: String
     let posterUrl: String
 }
@@ -54,6 +55,7 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
     private var heading: NSTextField?
     private var titleLabel: NSTextField?
     private var showtimeLabel: NSTextField?
+    private var estimatedEndLabel: NSTextField?
     private var countdownLabel: NSTextField?
     private var promoBand: NSView?
     private var promoTitleLabel: NSTextField?
@@ -90,6 +92,7 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         if testMode {
             let example = UpNext(title: "Example Movie", showtime: "3:15 PM",
                                  startsAt: startTime.timeIntervalSince1970 + 450,
+                                 estimatedEnd: "5:20 PM",
                                  libraryId: "", posterUrl: "")
             render(upNext: example, promo: Promotion(title: "Home Alone",
                                                     showing: "Next Showing: Saturday 3:15 PM"))
@@ -153,13 +156,15 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
             heading?.stringValue = "UP NEXT"
             titleLabel?.stringValue = upNext.title
             showtimeLabel?.stringValue = "Showtime: \(upNext.showtime)"
+            estimatedEndLabel?.stringValue = upNext.estimatedEnd.map { "Est. end: \($0)" } ?? ""
+            estimatedEndLabel?.isHidden = upNext.estimatedEnd == nil
             countdownLabel?.stringValue = countdownText(
                 startsAt: upNext.startsAt, now: Date().timeIntervalSince1970
             )
         }
         let margin = max(24, frame.width * 0.025)
         let topMargin = max(24, frame.height * 0.04)
-        let cardHeight = max(180, frame.height * 0.22)
+        let cardHeight = max(210, frame.height * 0.26)
         let cardWidth = frame.width * 0.33
         let top = frame.height - topMargin
         card?.frame = NSRect(x: margin, y: top - cardHeight, width: cardWidth, height: cardHeight)
@@ -170,10 +175,11 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         posterView?.isHidden = posterView?.image == nil
         let textX = posterView?.image == nil ? inset : inset * 2 + posterWidth
         let textWidth = max(0, cardWidth - textX - inset)
-        heading?.frame = NSRect(x: textX, y: cardHeight * 0.78, width: textWidth, height: cardHeight * 0.16)
-        titleLabel?.frame = NSRect(x: textX, y: cardHeight * 0.42, width: textWidth, height: cardHeight * 0.34)
-        showtimeLabel?.frame = NSRect(x: textX, y: cardHeight * 0.24, width: textWidth, height: cardHeight * 0.16)
-        countdownLabel?.frame = NSRect(x: textX, y: cardHeight * 0.06, width: textWidth, height: cardHeight * 0.16)
+        heading?.frame = NSRect(x: textX, y: cardHeight * 0.82, width: textWidth, height: cardHeight * 0.14)
+        titleLabel?.frame = NSRect(x: textX, y: cardHeight * 0.53, width: textWidth, height: cardHeight * 0.27)
+        showtimeLabel?.frame = NSRect(x: textX, y: cardHeight * 0.37, width: textWidth, height: cardHeight * 0.14)
+        estimatedEndLabel?.frame = NSRect(x: textX, y: cardHeight * 0.21, width: textWidth, height: cardHeight * 0.14)
+        countdownLabel?.frame = NSRect(x: textX, y: cardHeight * 0.05, width: textWidth, height: cardHeight * 0.14)
         let bandHeight = frame.height * 0.125
         promoBand?.frame = NSRect(x: 0, y: 0, width: frame.width, height: bandHeight)
         promoBand?.isHidden = !showPromo
@@ -206,8 +212,9 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         titleLabel = makeLabel(size: 28, weight: .bold)
         titleLabel?.maximumNumberOfLines = 2
         showtimeLabel = makeLabel(size: 21, weight: .medium)
+        estimatedEndLabel = makeLabel(size: 21, weight: .medium)
         countdownLabel = makeLabel(size: 24, weight: .semibold)
-        for view in [image, heading!, titleLabel!, showtimeLabel!, countdownLabel!] as [NSView] {
+        for view in [image, heading!, titleLabel!, showtimeLabel!, estimatedEndLabel!, countdownLabel!] as [NSView] {
             background.addSubview(view)
         }
         card = background

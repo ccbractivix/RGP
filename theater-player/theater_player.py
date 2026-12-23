@@ -1197,6 +1197,7 @@ def up_next_state(
     now: datetime,
     active: Optional[Dict[str, Any]] = None,
     playing_clip: bool = False,
+    expected_clip_end: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     timezone_name = schedule.get("timezone") or "America/New_York"
     show = countdown_target(schedule, state, active if playing_clip else None, now)
@@ -1216,10 +1217,25 @@ def up_next_state(
     elif not playing_clip:
         return None
     hour = start.strftime("%I").lstrip("0") or "12"
+    estimated_end = None
+    window = show_window(show, timezone_name)
+    if window and window[1]:
+        estimated_start = max(start.timestamp(), now.timestamp() if playing_clip else start.timestamp())
+        if expected_clip_end is not None and math.isfinite(expected_clip_end):
+            estimated_start = max(estimated_start, expected_clip_end)
+        end = timestamp_in_timezone(
+            estimated_start + window[1].timestamp() - window[0].timestamp(), timezone_name
+        )
+        end_hour = end.strftime("%I").lstrip("0") or "12"
+        day_offset = (end.date() - start.date()).days
+        estimated_end = f"{end_hour}:{end.strftime('%M %p')}"
+        if day_offset > 0:
+            estimated_end += f" (+{day_offset}d)"
     return {
         "title": str(show.get("title") or ""),
         "showtime": f"{hour}:{start.strftime('%M %p')}",
         "startsAt": start.timestamp(),
+        "estimatedEnd": estimated_end,
         "libraryId": str(show.get("libraryId") or ""),
         "posterUrl": str(show.get("posterUrl") or ""),
     }
@@ -1619,7 +1635,15 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
                          if show_key(candidate) == current_promo_target and eligible(candidate)),
                         None,
                     )
-                    up_next = up_next_state(schedule, state, now, promo_show, playing_clip=True)
+                    clip_end = None
+                    if current_clip:
+                        clip_end = now.timestamp() + max(
+                            0.0, current_clip.duration - (time.monotonic() - current_started)
+                        )
+                    up_next = up_next_state(
+                        schedule, state, now, promo_show, playing_clip=True,
+                        expected_clip_end=clip_end,
+                    )
                     promo_label = promotion_label_for_clip(current_clip, schedule.get("timezone") or "America/New_York") if current_clip else None
                     overlay.update(up_next, promo_label)
                     wait_for_promo(player.process)

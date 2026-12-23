@@ -270,13 +270,30 @@ class TrailerPlanningTests(unittest.TestCase):
         details = player.up_next_state(schedule, state, gap)
         self.assertEqual(details["title"], "Next Movie")
         self.assertEqual(details["posterUrl"], "https://example.com/poster.jpg")
+        self.assertEqual(details["estimatedEnd"], "2:00 PM")
+        planned_start = datetime(2026, 1, 1, 12, 3, tzinfo=TZ)
+        details = player.up_next_state(
+            schedule, state, gap, upcoming, True, expected_clip_end=planned_start.timestamp()
+        )
+        self.assertEqual(details["estimatedEnd"], "2:03 PM")
         at_start = datetime(2026, 1, 1, 12, 0, 5, tzinfo=TZ)
         self.assertEqual(player.up_next_state(schedule, state, at_start, upcoming, True)["title"], "Next Movie")
+        delayed = datetime(2026, 1, 1, 12, 10, tzinfo=TZ)
+        self.assertEqual(player.up_next_state(schedule, state, delayed, upcoming, True)["estimatedEnd"],
+                         "2:10 PM")
         self.assertIsNone(player.up_next_state(schedule, state, at_start, upcoming))
         tomorrow = scheduled("tt0000003", "2026-01-02", "09:00:00")
         schedule["shows"] = [tomorrow]
         self.assertIsNone(player.up_next_state(schedule, {}, datetime(2026, 1, 2, 8, 44, tzinfo=TZ)))
         self.assertIsNotNone(player.up_next_state(schedule, {}, datetime(2026, 1, 2, 8, 45, tzinfo=TZ)))
+
+    def test_up_next_estimated_end_handles_midnight_and_unknown_runtime(self):
+        show = scheduled("tt0000001", "2026-01-01", "23:30:00", runtimeMin=90)
+        schedule = {"timezone": "America/New_York", "shows": [show]}
+        before = datetime(2026, 1, 1, 23, 20, tzinfo=TZ)
+        self.assertEqual(player.up_next_state(schedule, {}, before)["estimatedEnd"], "1:00 AM (+1d)")
+        show["runtimeMin"] = None
+        self.assertIsNone(player.up_next_state(schedule, {}, before)["estimatedEnd"])
 
     def test_unknown_runtime_has_no_guessed_end_and_still_starts_and_counts_down(self):
         unknown = scheduled(
