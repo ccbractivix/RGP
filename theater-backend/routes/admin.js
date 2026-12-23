@@ -5,12 +5,19 @@ const db      = require('../db/db');
 const { runNightlyJobs } = require('../services/scheduler');
 const { generateSlide }  = require('../services/slides');
 const { generatePrintSchedule, validRange } = require('../services/print-schedule');
+const { getDashboardDay, localDate, validateDateRange } = require('../services/manager-dashboard');
+const trailerAdminRouter = require('./trailer-admin');
 const router = express.Router();
 
 function requireAuth(req, res, next) {
   if (req.session && req.session.authed) return next();
   return res.status(401).json({ error: 'Unauthorized' });
 }
+
+router.use((req, res, next) => {
+  if (req.path === '/manager-dashboard') res.set('Cache-Control', 'no-store');
+  next();
+});
 
 // Login (public)
 router.post('/login', (req, res) => {
@@ -43,6 +50,23 @@ router.post('/cron/nightly', async (req, res) => {
 
 // All routes below require auth
 router.use(requireAuth);
+router.use('/trailers', trailerAdminRouter);
+
+router.get('/manager-dashboard', async (req, res) => {
+  const now = new Date();
+  const date = req.query.date === undefined ? localDate(now) : req.query.date;
+  const range = validateDateRange(date, now);
+  if (range.error) return res.status(400).json({ error: range.error });
+  try {
+    return res.json(await getDashboardDay(date, now));
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return res.status(error.range ? 400 : 500).json({ error: error.message });
+    }
+    console.error('[manager-dashboard] Failed to load schedule:', error);
+    return res.status(500).json({ error: 'Failed to load the manager schedule.' });
+  }
+});
 
 router.post('/print-schedule', async (req, res) => {
   const { startDate, endDate } = req.body || {};
@@ -84,7 +108,7 @@ router.get('/schedule/:weekStart', async (req, res) => {
       const key = String(row.date).split('T')[0];
       if (days[key]) {
         if (row.is_inherited) days[key].hasInherited = true;
-        days[key].shows.push({ id: row.id, library_id: row.library_id, title: row.title, start_time: row.start_time, runtime_min: row.runtime_min, notes: row.notes, is_inherited: row.is_inherited });
+        days[key].shows.push({ id: row.id, library_id: row.library_id, title: row.title, type: row.type, start_time: row.start_time, runtime_min: row.runtime_min, notes: row.notes, is_inherited: row.is_inherited });
       }
     }
     return res.json(Object.values(days));
@@ -108,6 +132,13 @@ router.post('/schedule/day', async (req, res) => {
         );
       }
     }
+    await client.query(
+      `DELETE FROM main_features mf WHERE mf.date=$1 AND NOT EXISTS (
+         SELECT 1 FROM schedule s WHERE s.date=mf.date AND s.start_time=mf.start_time
+           AND s.library_id=mf.library_id
+       )`,
+      [date]
+    );
     await client.query('COMMIT');
     return res.json({ ok: true });
   } catch (e) { await client.query('ROLLBACK'); return res.status(500).json({ error: 'Failed to save' }); }
@@ -116,10 +147,23 @@ router.post('/schedule/day', async (req, res) => {
 
 // DELETE /admin/schedule/entry/:id
 router.delete('/schedule/entry/:id', async (req, res) => {
+  let client;
   try {
-    await db.query('DELETE FROM schedule WHERE id = $1', [req.params.id]);
+    client = await db.connect();
+    await client.query('BEGIN');
+    await client.query('DELETE FROM schedule WHERE id = $1', [req.params.id]);
+    await client.query(
+      `DELETE FROM main_features mf WHERE NOT EXISTS (
+         SELECT 1 FROM schedule s WHERE s.date=mf.date AND s.start_time=mf.start_time
+           AND s.library_id=mf.library_id
+       )`
+    );
+    await client.query('COMMIT');
     return res.json({ ok: true });
-  } catch (e) { return res.status(500).json({ error: 'Failed to delete' }); }
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    return res.status(500).json({ error: 'Failed to delete' });
+  } finally { if (client) client.release(); }
 });
 
 // POST /admin/update-now

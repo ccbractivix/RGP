@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS library (
   version_label  TEXT,
   parent_id      TEXT REFERENCES library(id) ON DELETE SET NULL,
   is_holiday     BOOLEAN NOT NULL DEFAULT false,
+  kid_friendly_trailers_only BOOLEAN NOT NULL DEFAULT false,
   last_updated   TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -26,6 +27,31 @@ CREATE TABLE IF NOT EXISTS schedule (
   is_inherited   BOOLEAN DEFAULT false,
   notes          TEXT,
   UNIQUE(date, start_time)
+);
+
+CREATE TABLE IF NOT EXISTS trailer_inventory (
+  clip_id       TEXT PRIMARY KEY,
+  library_id    TEXT,
+  filename      TEXT NOT NULL,
+  duration_sec  DOUBLE PRECISION,
+  state         TEXT NOT NULL CHECK (state IN ('available', 'unreadable', 'missing')),
+  child_approved BOOLEAN NOT NULL DEFAULT false,
+  disabled      BOOLEAN NOT NULL DEFAULT false,
+  last_seen_at  TIMESTAMPTZ,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS main_features (
+  date       DATE PRIMARY KEY,
+  library_id TEXT NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+  start_time TIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trailer_inventory_sync (
+  id            BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+  scan_id       TEXT,
+  completed_at  TIMESTAMPTZ,
+  complete      BOOLEAN NOT NULL DEFAULT false
 );
 
 CREATE TABLE IF NOT EXISTS settings (
