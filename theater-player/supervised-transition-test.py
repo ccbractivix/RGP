@@ -23,6 +23,8 @@ def main() -> int:
     parser.add_argument("--trailer", type=Path, required=True)
     parser.add_argument("--movie", type=Path, required=True)
     parser.add_argument("--display", required=True)
+    parser.add_argument("--simulate-overrun", action="store_true",
+                        help="simulate an underestimated trailer duration so it runs past showtime")
     args = parser.parse_args()
     app = Path(__file__).resolve().parent
     config = json.loads((Path.home() / "TheaterPlayer/config.json").read_text())
@@ -37,6 +39,8 @@ def main() -> int:
     duration = float(subprocess.check_output([str(app / "media-duration"), str(args.trailer)], text=True))
     if not math.isfinite(duration) or not 1 <= duration <= 240:
         raise ValueError("Test trailer must be between 1 and 240 seconds")
+    if args.simulate_overrun and duration < 110:
+        raise ValueError("The overrun test requires a trailer at least 110 seconds long")
     if args.trailer.stat().st_size > 1024 * 1024 * 1024:
         raise ValueError("Test trailer exceeds the 1 GiB limit")
 
@@ -52,7 +56,8 @@ def main() -> int:
         (movies / f"[tt9999999] Test Movie{args.movie.suffix}").symlink_to(args.movie.resolve())
         identity = clip_identity(clip)
         tz = ZoneInfo("America/New_York")
-        start = datetime.fromtimestamp(time.time() + max(math.ceil(duration) + 35, 70), tz).replace(microsecond=0)
+        wait_seconds = 90 if args.simulate_overrun else max(math.ceil(duration) + 35, 70)
+        start = datetime.fromtimestamp(time.time() + wait_seconds, tz).replace(microsecond=0)
         promoted = start + timedelta(hours=1)
 
         def show(when, library_id, title):
@@ -95,13 +100,18 @@ def main() -> int:
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
+        duration_helper = app / "media-duration"
+        if args.simulate_overrun:
+            duration_helper = root / "simulated-duration"
+            duration_helper.write_text("#!/bin/sh\nprintf '60\\n'\n")
+            duration_helper.chmod(0o700)
         test_config = {
             "movie_folder": str(movies), "vlc_executable": vlc,
             "schedule_url": base + "/schedule", "trailer_settings_url": base + "/settings",
             "trailer_inventory_url": base + "/inventory", "player_sync_token": "local-test",
             "poll_seconds": 1, "schedule_timeout_seconds": 5, "fullscreen": False,
             "overlay_display_name": args.display, "playback_overlay_executable": str(app / "playback-overlay"),
-            "media_duration_executable": str(app / "media-duration"),
+            "media_duration_executable": str(duration_helper),
         }
         config_path = root / "config.json"
         config_path.write_text(json.dumps(test_config))
@@ -113,6 +123,9 @@ def main() -> int:
             raise RuntimeError("VLC started while preparing the test; test cancelled")
         print(f"Simulated showtime: {start.strftime('%I:%M:%S %p')}. The test stops after the movie starts.",
               flush=True)
+        if args.simulate_overrun:
+            print("Simulating an underestimated trailer duration; the trailer should finish after showtime.",
+                  flush=True)
         movie_started = threading.Event()
         trailer_started = threading.Event()
         process = None
@@ -140,6 +153,8 @@ def main() -> int:
                     raise RuntimeError("Timed out waiting for the test movie")
             if not trailer_started.is_set():
                 raise RuntimeError("Movie started without the test trailer")
+            if args.simulate_overrun and time.time() <= start.timestamp():
+                raise RuntimeError("Movie started before the simulated showtime")
             print("Test movie started; stopping the isolated test in 10 seconds.", flush=True)
             time.sleep(10)
         finally:

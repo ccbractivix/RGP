@@ -303,7 +303,10 @@ python3 supervised-transition-test.py --trailer '/path/to/trailer.mp4' \
 
 The test uses the VLC executable configured in `~/TheaterPlayer/config.json`.
 It does not verify the real backend's inventory or approvals, welcome clips,
-fullscreen placement, or lightning alerts.
+fullscreen placement, or lightning alerts. Add `--simulate-overrun` to test a
+trailer running beyond showtime: the temporary test helper intentionally
+reports an underestimated duration, without modifying the clip or live cache.
+The trailer must be at least 110 seconds long.
 
 Before unattended use, run at least three days of scheduled tests and keep a
 record of scheduled versus actual start, full-screen placement, audio and
