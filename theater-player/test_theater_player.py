@@ -89,7 +89,7 @@ class PlayerTests(unittest.TestCase):
             show = movie(date="2026-12-15", startTime="20:05:00")
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(root), "vlc_executable": sys.executable, "schedule_url": "test",
                 "trailer_settings_url": "test", "trailer_inventory_url": "test",
                 "player_sync_token": "secret", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
@@ -137,7 +137,7 @@ class PlayerTests(unittest.TestCase):
             root = Path(directory)
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(root), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             config = player.load_config(config_path)
@@ -179,7 +179,7 @@ class PlayerTests(unittest.TestCase):
             root = Path(directory)
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(root), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             config = player.load_config(config_path)
@@ -212,7 +212,7 @@ class PlayerTests(unittest.TestCase):
             (welcome / "welcome.mp4").write_bytes(b"welcome")
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(root), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             config = player.load_config(config_path)
@@ -263,7 +263,7 @@ class PlayerTests(unittest.TestCase):
             root = Path(directory)
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1,
             }))
             show = movie(date="2026-12-15", startTime="20:05:00")
@@ -297,7 +297,7 @@ class PlayerTests(unittest.TestCase):
             progress.set_promo("pending", 98765)
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1,
             }))
             config = player.load_config(config_path)
@@ -329,7 +329,7 @@ class PlayerTests(unittest.TestCase):
             (welcome / "welcome.mp4").write_bytes(b"welcome")
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(root), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             config = player.load_config(config_path)
@@ -373,7 +373,7 @@ class PlayerTests(unittest.TestCase):
             (welcome / "welcome.mp4").write_bytes(b"welcome")
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(root), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             config = player.load_config(config_path)
@@ -414,7 +414,7 @@ class PlayerTests(unittest.TestCase):
             (root / "[tt1234567] Movie.mkv").write_bytes(b"movie")
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 10, "schedule_timeout_seconds": 1,
             }))
             show = movie(date="2026-12-15", startTime="20:05:00")
@@ -455,7 +455,7 @@ class PlayerTests(unittest.TestCase):
             clip.write_bytes(b"welcome")
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             show = movie(date="2026-12-15", startTime="20:05:00")
@@ -492,7 +492,7 @@ class PlayerTests(unittest.TestCase):
             root = Path(directory)
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             show = movie(date="2026-12-15", startTime="20:05:00")
@@ -578,7 +578,7 @@ class PlayerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             config = {
-                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "movie_folder": str(folder), "vlc_executable": sys.executable,
                 "schedule_url": "test", "schedule_timeout_seconds": 5,
                 "recursive_search": True, "media_extensions": [".mkv"],
             }
@@ -675,7 +675,7 @@ class PlayerTests(unittest.TestCase):
             playlist = folder / "[tt1234567] Movie.m3u"
             playlist.write_text(f"#EXTM3U\n#EXTVLCOPT:stop-time=2918.5\n{media}\n")
             config = {
-                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "movie_folder": str(folder), "vlc_executable": sys.executable,
                 "schedule_url": "test", "schedule_timeout_seconds": 5,
                 "recursive_search": True, "media_extensions": [".mkv"],
             }
@@ -699,7 +699,7 @@ class PlayerTests(unittest.TestCase):
             )
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             show = movie(date="2026-12-15", startTime="15:00:00")
@@ -734,7 +734,7 @@ class PlayerTests(unittest.TestCase):
             player.write_state(state_path, {"key": player.show_key(show), "status": "playing", "offset": 20})
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "state_file": str(state_path), "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             now = datetime(2026, 12, 15, 15, 1, tzinfo=TZ)
@@ -759,7 +759,7 @@ class PlayerTests(unittest.TestCase):
             folder = Path(directory)
             (folder / "[tt1234567] movie.mkv").write_bytes(b"video")
             config = {
-                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "movie_folder": str(folder), "vlc_executable": sys.executable,
                 "schedule_url": "test", "state_file": str(folder / "state.json"),
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }
@@ -803,7 +803,7 @@ class PlayerTests(unittest.TestCase):
             playlist.write_text("#EXTM3U\n#EXTVLCOPT:stop-time=90\n[tt1234567] Movie.mkv\n")
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "movie_folder": str(folder), "vlc_executable": sys.executable,
                 "schedule_url": "test", "state_file": str(folder / "state.json"),
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
@@ -872,7 +872,7 @@ class PlayerTests(unittest.TestCase):
             trailer.write_bytes(b"trailer")
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "movie_folder": str(folder), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 10, "schedule_timeout_seconds": 1,
             }))
             feature = movie(date="2026-12-15", startTime="20:10:00")
@@ -911,7 +911,7 @@ class PlayerTests(unittest.TestCase):
             trailer = trailers / "[tt7654321] Trailer.mp4"; trailer.write_bytes(b"trailer")
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true",
+                "movie_folder": str(folder), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 10, "schedule_timeout_seconds": 1,
             }))
             feature = movie(date="2026-12-15", startTime="20:10:00")
@@ -964,7 +964,7 @@ class PlayerTests(unittest.TestCase):
                         }]}}
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             class ReplacingWorker(InlineWorker):
@@ -999,7 +999,7 @@ class PlayerTests(unittest.TestCase):
             clip = root / "welcome.mp4"; clip.write_bytes(b"clip")
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             show = movie(date="2026-12-15", startTime="20:05:00")
@@ -1045,7 +1045,7 @@ class PlayerTests(unittest.TestCase):
             progress.set_promo(player.show_key(show), 98765)
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             after = datetime(2026, 12, 16, 0, 6, tzinfo=TZ).timestamp()
@@ -1077,7 +1077,7 @@ class PlayerTests(unittest.TestCase):
             })
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             after = datetime(2026, 12, 16, 2, 6, tzinfo=TZ).timestamp()
@@ -1105,7 +1105,7 @@ class PlayerTests(unittest.TestCase):
             player.write_state(state_path, {"key": "old-row-id" + player.show_key(show), "status": "completed"})
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "state_file": str(state_path), "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             schedule = {"timezone": "America/New_York", "shows": [{**show, "id": "new-row-id"}]}
@@ -1129,7 +1129,7 @@ class PlayerTests(unittest.TestCase):
             player.write_state(state_path, {"key": player.show_key(show), "status": "playing", "offset": 42})
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "state_file": str(state_path), "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             schedule = {"timezone": "America/New_York", "shows": [show]}
@@ -1157,7 +1157,7 @@ class PlayerTests(unittest.TestCase):
             player.write_state(state_path, {"key": player.show_key(show), "status": "playing", "offset": 42, "pid": 123456})
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "state_file": str(state_path), "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             schedule = {"timezone": "America/New_York", "shows": [show]}
@@ -1179,7 +1179,7 @@ class PlayerTests(unittest.TestCase):
             show = movie(date="2026-12-15", startTime="15:00:00", runtimeMin=None, endTime="18:00:00")
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             schedule = {"timezone": "America/New_York", "shows": [show]}
@@ -1218,7 +1218,7 @@ class PlayerTests(unittest.TestCase):
                     })
                 config = root / "config.json"
                 config.write_text(json.dumps({
-                    "movie_folder": str(root), "vlc_executable": "/bin/true",
+                    "movie_folder": str(root), "vlc_executable": sys.executable,
                     "schedule_url": "test", "poll_seconds": 1,
                 }))
                 start = datetime(2026, 12, 15, 15, 0, tzinfo=TZ).timestamp()
@@ -1251,7 +1251,7 @@ class PlayerTests(unittest.TestCase):
             })
             config = root / "config.json"
             config.write_text(json.dumps({
-                "movie_folder": str(root), "vlc_executable": "/bin/true",
+                "movie_folder": str(root), "vlc_executable": sys.executable,
                 "schedule_url": "test", "poll_seconds": 1,
             }))
             with (
@@ -1271,7 +1271,7 @@ class PlayerTests(unittest.TestCase):
             folder = Path(directory)
             config_path = folder / "config.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "poll_seconds": 1, "schedule_timeout_seconds": 1,
             }))
             with (
@@ -1290,7 +1290,7 @@ class PlayerTests(unittest.TestCase):
             config_path = folder / "config.json"
             state_path = folder / "state.json"
             config_path.write_text(json.dumps({
-                "movie_folder": str(folder), "vlc_executable": "/bin/true", "schedule_url": "test",
+                "movie_folder": str(folder), "vlc_executable": sys.executable, "schedule_url": "test",
                 "state_file": str(state_path),
             }))
             with state_path.with_name("state.json.lock").open("a") as lock:
