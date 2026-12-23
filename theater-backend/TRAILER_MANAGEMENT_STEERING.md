@@ -9,12 +9,11 @@ trailer plan below preserves the owner decisions and open questions from
 mobile-friendly, read-only schedule view; trailer management should not block it.
 Verify branch and deployment state before implementation.
 
-**Implementation handoff:** Dashboard and trailer changes are in the local
-working tree, not deployed. Trailer and welcome-clip playback are disabled
-until VLC can open verified media without a replacement race; seven player tests
-are skipped pending that work. Do not deploy the player for unattended
-operation. Verify playback and timing on the theater Mac after fixing it.
-The playback fixes belong in `theater-player/theater_player.py`. Configure
+**Implementation handoff:** Dashboard and trailer changes are not deployed.
+The experimental player re-enables promo playback using verified immutable
+in-memory media and restores the seven previously skipped tests. Do not deploy
+the player for unattended operation: the handoff and playback timing still
+require a coordinated test with VLC on the theater Mac. Configure
 the same private secret as backend environment variable `PLAYER_SYNC_TOKEN`
 and as `player_sync_token` in the Mac player's private `config.json`; never
 commit or share it. The owner is available for supervised testing at any time.

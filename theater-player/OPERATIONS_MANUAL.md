@@ -1,8 +1,8 @@
 # Theater Player: Operations Manual
 
-> **Do not deploy this version for unattended playback yet.** Trailer and
-> welcome-clip playback are disabled until VLC can securely open verified media
-> without a replacement race. Verify the player on the theater Mac before use.
+> **Do not deploy this version for unattended playback yet.** The new promo
+> playback handoff requires a coordinated test with VLC on the theater Mac.
+> Keep the currently installed player running until the test is arranged.
 
 This is the standalone stage-one operations manual. See `INSTALL_GUIDE.md` in
 this folder for installation.
@@ -42,9 +42,6 @@ the schedule and available clips, trailers or welcome clips may play between
 movies; otherwise the Mac desktop is visible.
 
 ## Trailers, welcome clips, and countdowns
-
-The following describes the intended behavior; promo playback is currently
-disabled as noted above.
 
 The clip folders default to `Trailers` and `Welcome Clips` inside
 `movie_folder`; configure `trailers_folder` or `welcome_clips_folder` to use
@@ -110,14 +107,18 @@ title's restriction are missing or expired, no trailers are selected; welcome
 clips and movies can still play. No credentials are needed in the
 public schedule URL.
 
-Clip hashing and inventory scans run outside the playback loop. A stalled
-filesystem operation can still block its worker, and the secure VLC handoff
-remains unresolved as noted above.
+Clip hashing and inventory scans run outside the playback loop. Before a promo
+starts, the player verifies its content identity and serves the verified,
+immutable bytes to VLC over a private loopback URL. Clips must be nonempty and
+no larger than 1 GiB; larger or invalid clips are skipped and logged. A stalled
+filesystem operation can still block its worker. Real VLC playback and seeking
+must be verified on the theater Mac before relying on this handoff.
 
-The native playback overlay shows a countdown in the top-left beginning 15
-minutes before a movie, including over the desktop and clips. If a clip is
-still playing at showtime, the countdown changes to **Starting soon**. During
-a movie trailer, the top-right label shows the promoted title's next showing.
+The native playback overlay shows the Up Next card over the desktop and clips
+between movies, or beginning 15 minutes before the first movie of the day. If
+a clip is still playing at showtime, the countdown changes to **Starts next!**.
+During a movie trailer, a bottom band shows the promoted title's next showing;
+the lightning alert takes priority over that band.
 The overlay must be built and configured for the exact projector display name;
 it does not control where VLC places its video.
 

@@ -257,8 +257,26 @@ class TrailerPlanningTests(unittest.TestCase):
         self.assertEqual(player.countdown_label(start, start + timedelta(seconds=1)), "Starting soon")
         self.assertEqual(
             player.format_next_show(scheduled("tt0000002", "2026-01-02", "15:15:00"), "America/New_York"),
-            "Next showing: Friday at 3:15 PM",
+            "Next Showing: Friday 3:15 PM",
         )
+
+    def test_up_next_over_clip_and_overnight(self):
+        first = scheduled("tt0000001", "2026-01-01", "09:00:00")
+        upcoming = scheduled("tt0000002", "2026-01-01", "12:00:00",
+                             title="Next Movie", posterUrl="https://example.com/poster.jpg")
+        schedule = {"timezone": "America/New_York", "shows": [first, upcoming]}
+        state = {"key": player.show_key(first), "status": "completed"}
+        gap = datetime(2026, 1, 1, 10, 0, tzinfo=TZ)
+        details = player.up_next_state(schedule, state, gap)
+        self.assertEqual(details["title"], "Next Movie")
+        self.assertEqual(details["posterUrl"], "https://example.com/poster.jpg")
+        at_start = datetime(2026, 1, 1, 12, 0, 5, tzinfo=TZ)
+        self.assertEqual(player.up_next_state(schedule, state, at_start, upcoming, True)["title"], "Next Movie")
+        self.assertIsNone(player.up_next_state(schedule, state, at_start, upcoming))
+        tomorrow = scheduled("tt0000003", "2026-01-02", "09:00:00")
+        schedule["shows"] = [tomorrow]
+        self.assertIsNone(player.up_next_state(schedule, {}, datetime(2026, 1, 2, 8, 44, tzinfo=TZ)))
+        self.assertIsNotNone(player.up_next_state(schedule, {}, datetime(2026, 1, 2, 8, 45, tzinfo=TZ)))
 
     def test_unknown_runtime_has_no_guessed_end_and_still_starts_and_counts_down(self):
         unknown = scheduled(

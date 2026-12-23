@@ -10,6 +10,11 @@ struct ActivationResponse: Decodable {
     let activation: Activation?
 }
 
+struct LightningState: Encodable {
+    let displayName: String
+    let expiresAt: TimeInterval
+}
+
 final class LightningOverlay: NSObject, NSApplicationDelegate {
     private let endpoint: URL?
     private let displayName: String
@@ -22,6 +27,10 @@ final class LightningOverlay: NSObject, NSApplicationDelegate {
     private var polling = false
     private var lastDisplayError: String?
     private var timer: Timer?
+    private var publishedExpiry: Date?
+    private var nextPublishAttempt = Date.distantPast
+    private let stateDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/RGP/TheaterPlayer/Lightning", isDirectory: true)
 
     init(endpoint: URL?, displayName: String, testMode: Bool = false) {
         self.endpoint = endpoint
@@ -52,12 +61,27 @@ final class LightningOverlay: NSObject, NSApplicationDelegate {
             poll()
         }
         if let expiresAt = expiresAt, now < expiresAt {
+            publishState(expiresAt: expiresAt, now: now)
             showBanner()
         } else {
             window?.orderOut(nil)
             if testMode {
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    private func publishState(expiresAt: Date, now: Date) {
+        guard expiresAt != publishedExpiry, now >= nextPublishAttempt else { return }
+        do {
+            try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+            let state = LightningState(displayName: displayName, expiresAt: expiresAt.timeIntervalSince1970)
+            let file = stateDirectory.appendingPathComponent(testMode ? "test.json" : "active.json")
+            try JSONEncoder().encode(state).write(to: file, options: .atomic)
+            publishedExpiry = expiresAt
+        } catch {
+            NSLog("Unable to publish lightning state: %@", error.localizedDescription)
+            nextPublishAttempt = now.addingTimeInterval(30)
         }
     }
 
@@ -124,7 +148,7 @@ final class LightningOverlay: NSObject, NSApplicationDelegate {
             banner.isOpaque = true
             banner.hasShadow = false
             banner.ignoresMouseEvents = true
-            banner.level = .screenSaver
+            banner.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
             banner.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             let label = NSTextField(labelWithString: "LIGHTNING ALERT! Pools are closing NOW")
             label.alignment = .center

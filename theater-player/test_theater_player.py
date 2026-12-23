@@ -52,9 +52,11 @@ class InlineWorker:
             self.config["promo_extensions"], value.available_seconds, cache.duration, set(value.played),
         )
         clips = tuple(
-            clip if clip.fingerprint else player.PromoClip(
+            player.PromoClip(
                 clip.path, clip.duration, clip.kind, clip.title, clip.next_show,
-                player.clip_identity(clip.path), player.clip_fingerprint(clip.path))
+                clip.identity or player.clip_identity(clip.path),
+                clip.fingerprint or player.clip_fingerprint(clip.path),
+                player.load_verified_clip(clip.path, clip.identity or player.clip_identity(clip.path)))
             for clip in clips
         )
         self.plan = player.PlanResult(value.key, clips)
@@ -225,7 +227,7 @@ class PlayerTests(unittest.TestCase):
                 patch.object(player, "fetch_json", return_value=schedule),
                 patch.object(player, "sync_inventory", return_value=False),
                 patch.object(player.DurationCache, "duration", return_value=30),
-                patch.object(player, "stage_controlled_media", side_effect=blocked_stage),
+                patch.object(player, "load_verified_clip", side_effect=blocked_stage),
                 patch.object(player.signal, "signal"),
                 patch.object(player.PlaybackOverlay, "update"),
                 patch.object(player.VlcController, "play", autospec=True) as play_movie,
@@ -256,7 +258,7 @@ class PlayerTests(unittest.TestCase):
                     worker.scan_thread.join(2)
                     worker.schedule_thread.join(2)
 
-    def test_prepared_clips_do_not_launch_without_secure_vlc_handoff(self):
+    def test_unverified_clips_do_not_launch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "config.json"
@@ -273,6 +275,7 @@ class PlayerTests(unittest.TestCase):
                     patch.object(player, "fetch_json", return_value={"shows": [show]}),
                     patch.object(player, "apply_trailer_settings"),
                     patch.object(player, "build_lineup", return_value=[player.PromoClip(clip, 90, kind)]),
+                    patch.object(player, "load_verified_clip", return_value=None),
                     patch.object(player.time, "time", return_value=datetime(2026, 12, 15, 20, 3, 30, tzinfo=TZ).timestamp()),
                     patch.object(player.time, "sleep", side_effect=SystemExit),
                     patch.object(player.signal, "signal"),
@@ -393,9 +396,9 @@ class PlayerTests(unittest.TestCase):
                     self.assertFalse(worker.snapshot.scan_complete)
                     self.assertIsNotNone(worker.plan)
                     self.assertEqual([clip.kind for clip in worker.plan.clips], ["welcome"])
-                    staged = worker.plan.clips[0].path
-                    self.assertEqual(staged.parent.name, "controlled-media")
-                    self.assertEqual(player.clip_identity(staged), worker.plan.clips[0].identity)
+                    staged = worker.plan.clips[0]
+                    self.assertEqual(staged.path, welcome / "welcome.mp4")
+                    self.assertEqual(staged.verified_data, (welcome / "welcome.mp4").read_bytes())
                 finally:
                     worker.stop()
                     worker.thread.join(2)
@@ -403,7 +406,6 @@ class PlayerTests(unittest.TestCase):
                     self.assertFalse(worker.thread.is_alive())
                     self.assertFalse(worker.schedule_thread.is_alive())
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_completed_promo_starts_movie_without_poll_interval_delay(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -436,7 +438,7 @@ class PlayerTests(unittest.TestCase):
                         raise subprocess.TimeoutExpired("vlc", 0.25)
                     clock.return_value = after
                 process.wait.side_effect = wait
-                play_clip.side_effect = lambda controller, _path: setattr(controller, "process", process)
+                play_clip.side_effect = lambda controller, _path, _record: setattr(controller, "process", process)
                 with self.assertRaises(SystemExit):
                     player.run(config)
                 self.assertEqual(process.wait.call_args_list, [unittest.mock.call(timeout=0.25)] * 2)
@@ -444,7 +446,6 @@ class PlayerTests(unittest.TestCase):
                 play_movie.assert_called_once()
                 self.assertEqual(play_movie.call_args.args[2], 0)
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_incomplete_inventory_allows_validated_welcome_to_play(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -474,13 +475,17 @@ class PlayerTests(unittest.TestCase):
                 patch.object(player, "wait_for_promo", side_effect=SystemExit),
                 patch.object(player.VlcController, "play_clip", autospec=True) as play_clip,
             ):
-                play_clip.side_effect = lambda controller, _path: setattr(controller, "process", unittest.mock.Mock(pid=1234))
+                def start_clip(controller, _path, record):
+                    controller.process = unittest.mock.Mock(pid=1234)
+                    record(1234)
+                play_clip.side_effect = start_clip
                 with self.assertRaises(SystemExit):
                     player.run(config)
                 play_clip.assert_called_once()
                 staged = play_clip.call_args.args[1]
-                self.assertEqual(staged.parent.name, "controlled-media")
-                self.assertEqual(player.clip_identity(staged), player.clip_identity(clip))
+                self.assertEqual(staged.path, clip)
+                self.assertEqual(staged.verified_data, clip.read_bytes())
+                self.assertEqual(json.loads((root / "promo-progress.json").read_text())["promoPid"], 1234)
 
     def test_generated_at_refresh_does_not_invalidate_lineup_plan(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -785,7 +790,6 @@ class PlayerTests(unittest.TestCase):
                 self.assertEqual(play.call_count, 1)
                 stop.assert_not_called()
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_promo_clip_precedes_feature_and_feature_starts_after_clip(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -827,7 +831,7 @@ class PlayerTests(unittest.TestCase):
                 patch.object(player.VlcController, "play_clip", autospec=True) as play_clip,
                 patch.object(player.VlcController, "play", autospec=True) as play_movie,
             ):
-                def start_clip(controller, path):
+                def start_clip(controller, path, _record):
                     controller.process = unittest.mock.Mock()
                     controller.process.pid = 1234
                     controller.process.returncode = 0
@@ -852,14 +856,13 @@ class PlayerTests(unittest.TestCase):
                     player.run(config_path)
             play_clip.assert_called_once()
             staged = play_clip.call_args.args[1]
-            self.assertEqual(staged.parent.name, "controlled-media")
-            self.assertEqual(player.clip_identity(staged), player.clip_identity(trailer))
+            self.assertEqual(staged.path, trailer)
+            self.assertEqual(staged.verified_data, trailer.read_bytes())
             play_movie.assert_called_once()
             self.assertEqual(play_movie.call_args.args[1].media, movie_file)
             self.assertEqual(play_movie.call_args.args[1].playlist, playlist)
             self.assertEqual(play_movie.call_args.args[2], 0)
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_trailer_starts_when_poll_misses_its_exact_planned_start(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -891,17 +894,16 @@ class PlayerTests(unittest.TestCase):
                 patch.object(player, "wait_for_promo", side_effect=SystemExit),
                 patch.object(player.VlcController, "play_clip", autospec=True) as play_clip,
             ):
-                def start_clip(controller, _path):
+                def start_clip(controller, _path, _record):
                     controller.process = unittest.mock.Mock(pid=1234)
                 play_clip.side_effect = start_clip
                 with self.assertRaises(SystemExit):
                     player.run(config_path)
             play_clip.assert_called_once()
             staged = play_clip.call_args.args[1]
-            self.assertEqual(staged.parent.name, "controlled-media")
-            self.assertEqual(player.clip_identity(staged), player.clip_identity(trailer))
+            self.assertEqual(staged.path, trailer)
+            self.assertEqual(staged.verified_data, trailer.read_bytes())
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_trailer_never_starts_if_cutoff_passes_during_planning(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -948,7 +950,6 @@ class PlayerTests(unittest.TestCase):
                 play_clip.assert_not_called()
                 mark.assert_not_called()
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_replaced_clip_is_not_launched_from_stale_worker_plan(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -992,7 +993,6 @@ class PlayerTests(unittest.TestCase):
                     player.run(config)
                 play_clip.assert_not_called()
 
-    @unittest.skip("Promo playback is disabled pending a secure VLC handoff")
     def test_promo_overrun_does_not_start_a_closed_show(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1021,7 +1021,7 @@ class PlayerTests(unittest.TestCase):
                     "timezone": "America/New_York",
                     "shows": [{**show, "blockedByClosure": clock.return_value == after}],
                 }
-                def start_clip(controller, _path):
+                def start_clip(controller, _path, _record):
                     controller.process = unittest.mock.Mock(pid=1234, returncode=0)
                     controller.process.poll.return_value = 0
                 play_clip.side_effect = start_clip
