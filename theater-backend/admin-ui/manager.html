@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17212b">
+  <title>Manager Schedule | Theater</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #17212b; background: #f3f5f7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 0; }
+    header { background: #17212b; color: white; padding: 1rem; }
+    header .inner, main { width: min(100% - 2rem, 48rem); margin: 0 auto; }
+    header .inner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+    header a { color: #fff; }
+    h1 { margin: 0; font-size: 1.25rem; }
+    main { padding: 1.25rem 0 3rem; }
+    .toolbar, .card, .notice { background: white; border: 1px solid #d5dce2; border-radius: .75rem; }
+    .toolbar { padding: 1rem; }
+    .date-nav { display: grid; grid-template-columns: 1fr auto 1fr; gap: .5rem; align-items: center; }
+    .date-nav button, .refresh { min-height: 44px; padding: .55rem .85rem; border: 1px solid #657786; border-radius: .5rem; color: #17212b; background: white; font: inherit; font-weight: 650; cursor: pointer; }
+    .date-nav button:last-child { justify-self: end; }
+    button:disabled { opacity: .48; cursor: not-allowed; }
+    button:hover:not(:disabled) { background: #edf3f7; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #f0ad27; outline-offset: 3px; }
+    .date-label { text-align: center; min-width: 0; }
+    .date-label strong { display: block; font-size: 1.08rem; }
+    .subtle { color: #52616d; font-size: .9rem; }
+    .toolbar-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; margin-top: .9rem; }
+    .status { margin: 1rem 0; }
+    .notice { padding: .9rem 1rem; }
+    .notice.error { border-color: #bd3434; background: #fff2f1; }
+    .notice.warning { border-color: #bd7212; background: #fff8e9; }
+    .notice a { color: #164e83; font-weight: 650; }
+    .card { padding: 1rem; margin-top: 1rem; }
+    .card h2 { font-size: 1.12rem; margin: 0 0 .75rem; }
+    .closure { border: 2px solid #9a2c2c; background: #fff1f0; }
+    .closure h2 { color: #812424; }
+    .current { border-color: #236742; border-width: 2px; }
+    .current h2 { color: #205a39; }
+    .entry { padding: .85rem 0; border-top: 1px solid #e0e5e9; }
+    .entry:first-of-type { border-top: 0; }
+    .entry-title { font-size: 1.04rem; font-weight: 700; overflow-wrap: anywhere; }
+    .entry-meta { margin-top: .3rem; color: #354653; line-height: 1.55; }
+    .tag { display: inline-block; margin: .2rem .35rem .1rem 0; padding: .15rem .5rem; border-radius: 999px; background: #e8eef3; color: #243746; font-size: .82rem; font-weight: 650; }
+    .empty { color: #52616d; padding: .5rem 0; }
+    [hidden] { display: none !important; }
+    @media (max-width: 420px) {
+      header .inner, .toolbar-bottom { align-items: flex-start; }
+      .date-nav { grid-template-columns: 1fr 1fr; }
+      .date-label { grid-column: 1 / -1; grid-row: 1; }
+      .date-nav button { grid-row: 2; }
+      .date-nav button:last-child { justify-self: end; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="inner">
+      <h1>Theater manager schedule</h1>
+      <a href="/admin-ui/dashboard.html">Admin dashboard</a>
+    </div>
+  </header>
+  <main>
+    <section class="toolbar" aria-label="Schedule date controls">
+      <div class="date-nav">
+        <button id="previous" type="button" aria-label="Previous day">← Previous day</button>
+        <div class="date-label"><strong id="selected-date">Loading date…</strong><span class="subtle">Theater time: America/New_York</span></div>
+        <button id="next" type="button" aria-label="Next day">Next day →</button>
+      </div>
+      <div class="toolbar-bottom">
+        <button class="refresh" id="today" type="button">Today</button>
+        <button class="refresh" id="refresh" type="button">Refresh schedule</button>
+        <span class="subtle" id="updated" aria-live="polite">Not yet updated</span>
+      </div>
+      <p class="subtle" style="margin-top:.75rem">Status is estimated from the saved schedule and known runtimes; this is not a live playback monitor.</p>
+    </section>
+    <div class="status" id="message" role="status" aria-live="polite"></div>
+    <section id="schedule" aria-label="Selected date schedule" hidden>
+      <div id="closure"></div>
+      <div id="current"></div>
+      <section class="card" aria-labelledby="schedule-heading">
+        <h2 id="schedule-heading">Scheduled entries</h2>
+        <div id="entries"></div>
+      </section>
+    </section>
+  </main>
+  <script src="/admin-ui/manager-status.js"></script>
+  <script>
+    'use strict';
+    const zone = 'America/New_York';
+    const el = id => document.getElementById(id);
+    let selectedDate = null;
+    let snapshot = null;
+    let requestNumber = 0;
+
+    function theaterDate() {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(new Date());
+      const values = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+      return `${values.year}-${values.month}-${values.day}`;
+    }
+    function shiftDate(date, amount) {
+      const value = new Date(`${date}T12:00:00Z`);
+      value.setUTCDate(value.getUTCDate() + amount);
+      return value.toISOString().slice(0, 10);
+    }
+    function dateLabel(date) {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+      }).format(new Date(`${date}T12:00:00Z`));
+    }
+    function timeLabel(instant) {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+      }).format(new Date(instant));
+    }
+    function closureDescription(closure) {
+      const name = closure.type === 'maintenance' ? 'Maintenance' : 'Private meeting';
+      return `Closed for ${name}${closure.expectedReopen ? ` · Expected reopening: ${closure.expectedReopen}` : ''}.`;
+    }
+    function updateControls() {
+      const today = theaterDate();
+      const min = shiftDate(today, -7);
+      const max = shiftDate(today, 7);
+      if (!selectedDate || selectedDate < min || selectedDate > max) {
+        selectedDate = today;
+        snapshot = null;
+        loadSchedule();
+      }
+      el('selected-date').textContent = dateLabel(selectedDate);
+      el('previous').disabled = selectedDate <= min;
+      el('next').disabled = selectedDate >= max;
+      el('today').disabled = selectedDate === today;
+    }
+    function showMessage(text, kind = '') {
+      const box = el('message');
+      box.replaceChildren();
+      box.className = `status${kind ? ` notice ${kind}` : ''}`;
+      if (text === 'expired') {
+        box.append(document.createTextNode(
+          snapshot
+            ? 'Your admin session has expired. The displayed schedule may be stale. '
+            : 'Your admin session has expired. '
+        ));
+        const link = document.createElement('a');
+        link.href = '/admin-ui/login.html';
+        link.textContent = 'Sign in again';
+        box.append(link);
+      } else {
+        box.textContent = text;
+      }
+    }
+    function makeEntry(entry, label) {
+      const article = document.createElement('article');
+      article.className = 'entry';
+      const title = document.createElement('div');
+      title.className = 'entry-title';
+      title.textContent = entry.title || 'Untitled entry';
+      article.append(title);
+      const tags = document.createElement('div');
+      const type = entry.type === 'movie' ? 'Movie' : entry.type === 'live_event' ? 'Live event' : 'Video';
+      const typeTag = document.createElement('span');
+      typeTag.className = 'tag';
+      typeTag.textContent = type;
+      tags.append(typeTag);
+      if (label) {
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = label;
+        tags.append(tag);
+      }
+      article.append(tags);
+      const meta = document.createElement('div');
+      meta.className = 'entry-meta';
+      const start = `${dateLabel(entry.startDate)} · ${timeLabel(entry.startAt)}`;
+      if (entry.runtimeMin === null || entry.runtimeMin === undefined) {
+        meta.textContent = `${start} · Runtime unknown · Estimated end unknown`;
+      } else {
+        const endDate = entry.estimatedEndDate === entry.startDate
+          ? ''
+          : ` · Ends ${dateLabel(entry.estimatedEndDate)}`;
+        meta.textContent = `${start} · ${entry.runtimeMin} min · Estimated end ${timeLabel(entry.endAt)}${endDate}`;
+      }
+      article.append(meta);
+      if (entry.closureStatus) {
+        const blocked = document.createElement('div');
+        blocked.className = 'entry-meta';
+        blocked.textContent = `Blocked by closure: ${closureDescription(entry.closure)}`;
+        article.append(blocked);
+      }
+      return article;
+    }
+    function render() {
+      if (!snapshot) return;
+      el('selected-date').textContent = dateLabel(snapshot.date);
+      el('schedule').hidden = false;
+      const closureBox = el('closure');
+      closureBox.replaceChildren();
+      if (snapshot.closure) {
+        const card = document.createElement('section');
+        card.className = 'card closure';
+        const heading = document.createElement('h2');
+        heading.textContent = 'Theater closed';
+        const detail = document.createElement('p');
+        detail.textContent = closureDescription(snapshot.closure);
+        card.append(heading, detail);
+        closureBox.append(card);
+      }
+      const currentBox = el('current');
+      currentBox.replaceChildren();
+      const isToday = snapshot.date === theaterDate();
+      if (isToday) {
+        const status = getScheduledMovieStatus(snapshot, Date.now(), theaterDate());
+        const card = document.createElement('section');
+        card.className = 'card current';
+        const heading = document.createElement('h2');
+        heading.textContent = snapshot.closure
+          ? 'No scheduled status while theater is closed'
+          : status.label;
+        card.append(heading);
+        status.entries.forEach(entry => {
+          const previousDay = entry.startDate !== snapshot.date;
+          card.append(makeEntry(entry, previousDay ? 'Started yesterday' : status.label));
+        });
+        currentBox.append(card);
+      }
+      const entriesBox = el('entries');
+      entriesBox.replaceChildren();
+      if (!snapshot.entries.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = snapshot.closure ? 'No entries are scheduled for this closed day.' : 'No entries are scheduled for this day.';
+        entriesBox.append(empty);
+      } else {
+        snapshot.entries.forEach(entry => entriesBox.append(makeEntry(entry, snapshot.closure ? 'Blocked by closure' : '')));
+      }
+    }
+    async function loadSchedule() {
+      const currentRequest = ++requestNumber;
+      const requestedDate = selectedDate;
+      if (!snapshot) {
+        el('schedule').hidden = true;
+        el('updated').textContent = 'Not yet updated';
+      }
+      showMessage(snapshot ? 'Refreshing schedule…' : 'Loading schedule…');
+      try {
+        const url = `/admin/manager-dashboard${requestedDate ? `?date=${encodeURIComponent(requestedDate)}` : ''}`;
+        const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (currentRequest !== requestNumber || requestedDate !== selectedDate) return;
+        if (response.status === 401) {
+          showMessage('expired', 'error');
+          if (snapshot) render();
+          return;
+        }
+        if (!response.ok) throw new Error('Unable to load the schedule.');
+        const receivedSnapshot = await response.json();
+        if (currentRequest !== requestNumber || requestedDate !== selectedDate) return;
+        snapshot = receivedSnapshot;
+        selectedDate = snapshot.date;
+        el('updated').textContent = `Last updated ${timeLabel(snapshot.generatedAt)}`;
+        showMessage('');
+        updateControls();
+        render();
+      } catch (error) {
+        if (currentRequest !== requestNumber || requestedDate !== selectedDate) return;
+        showMessage(snapshot ? 'Refresh failed. Showing stale schedule data; retry to update.' : `${error.message} Please retry.`, 'error');
+        if (snapshot) render();
+      }
+    }
+    el('previous').addEventListener('click', () => { selectedDate = shiftDate(selectedDate, -1); snapshot = null; updateControls(); loadSchedule(); });
+    el('next').addEventListener('click', () => { selectedDate = shiftDate(selectedDate, 1); snapshot = null; updateControls(); loadSchedule(); });
+    el('today').addEventListener('click', () => { selectedDate = theaterDate(); snapshot = null; updateControls(); loadSchedule(); });
+    el('refresh').addEventListener('click', loadSchedule);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateControls(); loadSchedule(); } });
+    selectedDate = theaterDate();
+    updateControls();
+    loadSchedule();
+    setInterval(() => {
+      const before = selectedDate;
+      updateControls();
+      if (selectedDate === before && !document.hidden) render();
+    }, 15_000);
+    setInterval(() => { if (!document.hidden) loadSchedule(); }, 60_000);
+  </script>
+</body>
+</html>

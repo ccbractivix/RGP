@@ -30,4 +30,51 @@ pages with repeated column headings and day labels; no showing or title is dropp
 to force a single page. Each page includes the selected dates and updated timestamp.
 If publication fails, the previous PDF is preserved.
 
+## Manager dashboard
+
+After signing in at `/admin-ui/login.html`, open **Manager dashboard** (direct URL:
+`/admin-ui/manager.html`) for the phone-friendly, read-only day view. It uses the
+same admin login and session. The schedule and day boundaries use
+`America/New_York`, regardless of the phone's timezone; the date picker allows
+today and the seven calendar days on either side.
+The page itself has no editing controls, but the shared admin session still
+grants the existing editing privileges on the other admin screens.
+
+“Scheduled now” and “Next scheduled” are estimates from schedule times and
+known runtimes, not confirmation of actual playback. Entries with unknown
+runtimes have no estimated end and are never labeled current. The page shows
+closures, includes an overnight movie from the preceding date when its known
+interval is still active, and refreshes on opening, date changes, manual
+refresh, return to the foreground, and once per minute while visible. A failed
+refresh marks retained information as stale. Local times in the repeated
+fall-back hour resolve to the earlier occurrence; nonexistent daylight-saving
+local times produce a clear schedule-load error and need correction in the
+schedule.
+
+## Trailer management
+
+After signing in, use **Trailer management** at `/admin-ui/trailers.html`.
+Copy clips into the theater Mac's `Trailers` folder; there is no browser
+upload. The page shows reported title, filename, duration and availability;
+staff can disable a clip or individually approve it for children, set
+title-level kid-friendly-only restrictions, and mark the day's main feature.
+Main-feature markers use the scheduled date, title and start time rather than
+the replaceable schedule row UUID. A marker is cleared if its showing is
+removed or moved; copied/inherited schedules do not inherit that daily marker.
+The kid-friendly restriction is shared by all editions of the same movie.
+
+The player identifies clips by SHA-256 content. A rename of identical contents
+retains its decision; replacement content is a new, unapproved clip. Identical
+duplicate files share one inventory identity and are treated as one clip per
+gap. Restoring the same content after an authoritative missing scan restores
+its prior approval and disabled state. Complete scans mark unseen clips
+missing; incomplete scans do not. Inventory older than ten minutes is marked
+offline/stale. Player writes and settings
+reads use `PLAYER_SYNC_TOKEN` with a Bearer authorization header:
+`POST /api/player/trailer-inventory` and `GET /api/player/trailer-settings`.
+Configure the same token only in the player's private `config.json`; the
+settings endpoint is not public. Do not commit the token. Local metadata is
+retained for up to the player's schedule freshness limit, and unknown clips
+remain ineligible when no known settings are available.
+
 Run the focused backend tests with `npm test`.

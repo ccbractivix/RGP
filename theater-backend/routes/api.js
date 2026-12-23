@@ -5,7 +5,9 @@ const { fetchPoster } = require('../services/tmdb');
 const { fetchMovie }  = require('../services/omdb');
 const { getRange, getClosures, buildDays } = require('../services/schedule-data');
 const { PRINT_KEY } = require('../services/print-schedule');
+const playerSyncRouter = require('./player-sync');
 const router       = express.Router();
+router.use('/player', playerSyncRouter);
 
 function calcEndTime24(t, min) {
   if (!t || !min) return '';
@@ -95,7 +97,7 @@ router.get('/schedule/playback', async (_req, res) => {
     previous.setUTCDate(previous.getUTCDate() - 7);
     const previousStr = previous.toISOString().slice(0, 10);
     const end = new Date(`${today}T12:00:00Z`);
-    end.setUTCDate(end.getUTCDate() + 5);
+    end.setUTCDate(end.getUTCDate() + 6);
     const endStr = end.toISOString().slice(0, 10);
     const [rows, closures] = await Promise.all([
       getRange(previousStr, endStr),
@@ -124,9 +126,9 @@ router.get('/schedule/playback', async (_req, res) => {
     return res.json({
       generatedAt: new Date().toISOString(),
       timezone: 'America/New_York',
-      windowDays: 13,
+      windowDays: 14,
       historyDays: 7,
-      futureDays: 5,
+      futureDays: 6,
       closures,
       shows,
     });
