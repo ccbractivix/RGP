@@ -23,6 +23,8 @@ def main() -> int:
     parser.add_argument("--trailer", type=Path, required=True)
     parser.add_argument("--movie", type=Path, required=True)
     parser.add_argument("--display", required=True)
+    parser.add_argument("--welcome", action="store_true",
+                        help="use the supplied video as a stand-in welcome clip")
     parser.add_argument("--simulate-overrun", action="store_true",
                         help="simulate an underestimated trailer duration so it runs past showtime")
     args = parser.parse_args()
@@ -51,7 +53,8 @@ def main() -> int:
         welcome = movies / "Welcome Clips"
         trailers.mkdir(parents=True)
         welcome.mkdir()
-        clip = trailers / f"[tt9999998] Test Trailer{args.trailer.suffix}"
+        clip = (welcome / f"Test Welcome{args.trailer.suffix}" if args.welcome
+                else trailers / f"[tt9999998] Test Trailer{args.trailer.suffix}")
         shutil.copy2(args.trailer, clip)
         (movies / f"[tt9999999] Test Movie{args.movie.suffix}").symlink_to(args.movie.resolve())
         identity = clip_identity(clip)
@@ -124,10 +127,10 @@ def main() -> int:
         print(f"Simulated showtime: {start.strftime('%I:%M:%S %p')}. The test stops after the movie starts.",
               flush=True)
         if args.simulate_overrun:
-            print("Simulating an underestimated trailer duration; the trailer should finish after showtime.",
+            print("Simulating an underestimated clip duration; the clip should finish after showtime.",
                   flush=True)
         movie_started = threading.Event()
-        trailer_started = threading.Event()
+        clip_started = threading.Event()
         process = None
         try:
             process = subprocess.Popen(
@@ -138,8 +141,8 @@ def main() -> int:
             def read_output():
                 for line in process.stdout:
                     print(line, end="", flush=True)
-                    if "Starting trailer clip:" in line:
-                        trailer_started.set()
+                    if ("Starting welcome clip:" if args.welcome else "Starting trailer clip:") in line:
+                        clip_started.set()
                     if "Starting VLC at " in line:
                         movie_started.set()
 
@@ -151,8 +154,8 @@ def main() -> int:
                     raise RuntimeError(f"Test player exited unexpectedly: {process.returncode}")
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Timed out waiting for the test movie")
-            if not trailer_started.is_set():
-                raise RuntimeError("Movie started without the test trailer")
+            if not clip_started.is_set():
+                raise RuntimeError("Movie started without the test clip")
             if args.simulate_overrun and time.time() <= start.timestamp():
                 raise RuntimeError("Movie started before the simulated showtime")
             print("Test movie started; stopping the isolated test in 10 seconds.", flush=True)

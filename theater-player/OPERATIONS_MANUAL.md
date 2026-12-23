@@ -307,6 +307,8 @@ fullscreen placement, or lightning alerts. Add `--simulate-overrun` to test a
 trailer running beyond showtime: the temporary test helper intentionally
 reports an underestimated duration, without modifying the clip or live cache.
 The trailer must be at least 110 seconds long.
+Add `--welcome` to use the supplied video as a stand-in welcome clip; it may be
+combined with `--simulate-overrun`. This does not populate the real welcome folder.
 
 Before unattended use, run at least three days of scheduled tests and keep a
 record of scheduled versus actual start, full-screen placement, audio and
