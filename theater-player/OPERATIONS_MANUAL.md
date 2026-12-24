@@ -309,6 +309,12 @@ reports an underestimated duration, without modifying the clip or live cache.
 The trailer must be at least 110 seconds long.
 Add `--welcome` to use the supplied video as a stand-in welcome clip; it may be
 combined with `--simulate-overrun`. This does not populate the real welcome folder.
+Alternatively, `--live-snapshot` reads the real schedule and trailer settings
+once, verifies the chosen trailer is eligible, and creates a simulated showtime
+for the next scheduled title. The supplied movie is only a stand-in. The
+isolated test player uses a local copy of that snapshot and sends its inventory
+only to the local test server, not the real backend. Later backend changes are
+not reflected during the test.
 
 Before unattended use, run at least three days of scheduled tests and keep a
 record of scheduled versus actual start, full-screen placement, audio and

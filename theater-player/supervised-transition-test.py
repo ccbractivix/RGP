@@ -13,9 +13,57 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
+import theater_player as player
 from theater_player import clip_identity
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def live_snapshot(config, trailer, start):
+    schedule = player.fetch_json(config["schedule_url"], 15)
+    if (schedule.get("timezone") or "America/New_York") != "America/New_York":
+        raise ValueError("The live schedule timezone differs from the test timezone")
+    request = Request(
+        "https://theater-backend-qf1b.onrender.com/api/player/trailer-settings",
+        headers={"Authorization": "Bearer " + config["player_sync_token"]},
+    )
+    with build_opener(NoRedirect).open(request, timeout=15) as response:
+        settings = json.load(response)
+    settings["cachedAt"] = time.time()
+    if not player.settings_fresh(settings, time.time(), 300):
+        raise ValueError("Invalid live trailer settings")
+    now = datetime.now(ZoneInfo(schedule.get("timezone") or "America/New_York"))
+    upcoming = [(when, show) for when, _, show in player.schedule_entries(schedule)
+                if when.timestamp() > now.timestamp()]
+    if not upcoming:
+        raise ValueError("No upcoming real movie showing was found")
+    target = dict(upcoming[0][1])
+    target["date"] = start.strftime("%Y-%m-%d")
+    target["startTime"] = start.strftime("%H:%M:%S")
+    target["title"] = "TEST: " + str(target.get("title") or "")
+    schedule["shows"].append(target)
+    player.apply_trailer_settings(schedule, settings, time.time(), 300)
+    if type(target.get("kidFriendlyTrailersOnly")) is not bool:
+        raise ValueError("The test target has no valid trailer restriction setting")
+    identity = clip_identity(trailer)
+    approval = next((clip for clip in settings["clips"] if clip.get("clipId") == identity), None)
+    if not approval or approval.get("state") != "available" or approval.get("disabled") is not False:
+        raise ValueError("The selected trailer is not enabled and available in live settings")
+    if target["kidFriendlyTrailersOnly"] and approval.get("childApproved") is not True:
+        raise ValueError("The selected trailer is not approved for the restricted test movie")
+    match = player.IMDB_RE.search(trailer.name)
+    if not match or not any(
+        player.base_movie_id(show.get("libraryId")) == match.group(0).lower()
+        for show in player.promotion_targets(schedule, target, now)
+    ):
+        raise ValueError("The selected trailer is not eligible for this simulated showing")
+    return schedule, settings, target
 
 
 def main() -> int:
@@ -27,7 +75,11 @@ def main() -> int:
                         help="use the supplied video as a stand-in welcome clip")
     parser.add_argument("--simulate-overrun", action="store_true",
                         help="simulate an underestimated trailer duration so it runs past showtime")
+    parser.add_argument("--live-snapshot", action="store_true",
+                        help="read real schedule and approval settings; use a local simulated showtime")
     args = parser.parse_args()
+    if args.live_snapshot and (args.welcome or args.simulate_overrun):
+        parser.error("--live-snapshot cannot be combined with --welcome or --simulate-overrun")
     app = Path(__file__).resolve().parent
     config = json.loads((Path.home() / "TheaterPlayer/config.json").read_text())
     vlc = config["vlc_executable"]
@@ -53,13 +105,18 @@ def main() -> int:
         welcome = movies / "Welcome Clips"
         trailers.mkdir(parents=True)
         welcome.mkdir()
-        clip = (welcome / f"Test Welcome{args.trailer.suffix}" if args.welcome
+        clip = (trailers / args.trailer.name if args.live_snapshot else
+                welcome / f"Test Welcome{args.trailer.suffix}" if args.welcome
                 else trailers / f"[tt9999998] Test Trailer{args.trailer.suffix}")
         shutil.copy2(args.trailer, clip)
-        (movies / f"[tt9999999] Test Movie{args.movie.suffix}").symlink_to(args.movie.resolve())
         identity = clip_identity(clip)
         tz = ZoneInfo("America/New_York")
-        wait_seconds = 90 if args.simulate_overrun else max(math.ceil(duration) + 35, 70)
+        if args.simulate_overrun:
+            wait_seconds = 90
+        elif args.live_snapshot:
+            wait_seconds = max(math.ceil(duration) + 65, 100)
+        else:
+            wait_seconds = max(math.ceil(duration) + 35, 70)
         start = datetime.fromtimestamp(time.time() + wait_seconds, tz).replace(microsecond=0)
         promoted = start + timedelta(hours=1)
 
@@ -78,6 +135,13 @@ def main() -> int:
                        "childApproved": True}],
             "mainFeatures": [],
         }
+        movie_id = "tt9999999"
+        if args.live_snapshot:
+            schedule, settings, target = live_snapshot(config, clip, start)
+            movie_id = player.base_movie_id(target["libraryId"])
+            print(f"Using live settings and schedule snapshot for simulated showing: {target['title']}",
+                  flush=True)
+        (movies / f"[{movie_id}] Test Movie{args.movie.suffix}").symlink_to(args.movie.resolve())
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, _format, *unused):
@@ -148,7 +212,7 @@ def main() -> int:
 
             reader = threading.Thread(target=read_output, daemon=True)
             reader.start()
-            deadline = time.monotonic() + max(duration + 85, 120)
+            deadline = time.monotonic() + max(wait_seconds + 50, duration + 85, 120)
             while not movie_started.wait(0.25):
                 if process.poll() is not None:
                     raise RuntimeError(f"Test player exited unexpectedly: {process.returncode}")
