@@ -52,6 +52,11 @@ def load_config(path: Path) -> Dict[str, Any]:
     config.setdefault("state_file", str(path.resolve().parent / "player-state.json"))
     config.setdefault("promo_progress_file", str(path.resolve().parent / "promo-progress.json"))
     config.setdefault("trailers_folder", str(Path(config["movie_folder"]).expanduser() / "Trailers"))
+    config.setdefault("additional_trailers_folders", [])
+    if (not isinstance(config["additional_trailers_folders"], list)
+            or any(not isinstance(folder, str) or not folder.strip()
+                   for folder in config["additional_trailers_folders"])):
+        raise ValueError("additional_trailers_folders must be a list of nonempty paths")
     config.setdefault("welcome_clips_folder", str(Path(config["movie_folder"]).expanduser() / "Welcome Clips"))
     config.setdefault("overlay_display_name", "")
     config.setdefault("playback_overlay_executable", str(path.resolve().parent / "playback-overlay"))
@@ -110,7 +115,14 @@ def clip_identity(path: Path) -> str:
     return digest.hexdigest()
 
 
-def inventory_payload(trailers_folder: Path, extensions: Iterable[str], duration_for: Any) -> tuple[list[dict[str, Any]], bool]:
+def trailer_folders(config: Dict[str, Any]) -> list[Path]:
+    primary = config.get("trailers_folder")
+    if not primary:
+        primary = str(Path(config["movie_folder"]).expanduser() / "Trailers")
+    return [Path(folder).expanduser() for folder in [primary, *config.get("additional_trailers_folders", [])]]
+
+
+def inventory_payload(trailers_folder: Path | list[Path], extensions: Iterable[str], duration_for: Any) -> tuple[list[dict[str, Any]], bool]:
     items = []
     seen = set()
     complete = True
@@ -118,17 +130,23 @@ def inventory_payload(trailers_folder: Path, extensions: Iterable[str], duration
     files = []
     def scan_error(error: OSError) -> None:
         raise error
-    try:
-        if not trailers_folder.is_dir():
-            raise OSError(f"Trailer directory unavailable: {trailers_folder}")
-        for root, _dirs, names in os.walk(trailers_folder, onerror=scan_error):
-            for name in names:
-                path = Path(root) / name
-                if path.suffix.lower() in wanted:
-                    files.append(path)
-    except OSError:
-        logging.exception("Trailer inventory scan incomplete")
-        complete = False
+    folders = [trailers_folder] if isinstance(trailers_folder, Path) else trailers_folder
+    for folder in folders:
+        try:
+            if not folder.is_dir():
+                raise OSError(f"Trailer directory unavailable: {folder}")
+            before = len(files)
+            for root, _dirs, names in os.walk(folder, onerror=scan_error):
+                for name in names:
+                    path = Path(root) / name
+                    if path.suffix.lower() in wanted:
+                        files.append(path)
+            if len(files) == before:
+                logging.warning("No trailer files found in %s; inventory scan is not authoritative", folder)
+                complete = False
+        except OSError:
+            logging.exception("Trailer inventory scan incomplete")
+            complete = False
     if not files:
         # An empty mountpoint is indistinguishable from an unavailable drive.
         logging.warning("No trailer files found; inventory scan is not authoritative")
@@ -181,8 +199,7 @@ def inventory_payload(trailers_folder: Path, extensions: Iterable[str], duration
 def sync_inventory(config: Dict[str, Any], duration_for: Any, should_stop: Any = lambda: False) -> bool:
     token = config.get("player_sync_token")
     url = config.get("trailer_inventory_url")
-    clips, complete = inventory_payload(Path(config["trailers_folder"]).expanduser(),
-                                         config["promo_extensions"], duration_for)
+    clips, complete = inventory_payload(trailer_folders(config), config["promo_extensions"], duration_for)
     if should_stop():
         return False
     if not token or not url:
@@ -340,7 +357,7 @@ def library_files(
     config: Dict[str, Any],
 ) -> Iterable[Path]:
     excluded = (
-        Path(config.get("trailers_folder", movie_folder / "Trailers")).expanduser().resolve(),
+        *(folder.resolve() for folder in trailer_folders({**config, "movie_folder": str(movie_folder)})),
         Path(config.get("welcome_clips_folder", movie_folder / "Welcome Clips")).expanduser().resolve(),
     )
     wanted = {ext.lower() for ext in extensions}
@@ -858,7 +875,7 @@ def build_lineup(
     schedule: Dict[str, Any],
     target_show: Dict[str, Any],
     now: datetime,
-    trailers_folder: Path,
+    trailers_folder: Path | list[Path],
     welcome_folder: Path,
     extensions: Iterable[str],
     available_seconds: int,
@@ -872,7 +889,8 @@ def build_lineup(
     trailer_clips: list[PromoClip] = []
     approved_map = {c.get("clipId"): c for c in (schedule.get("trailerSettings") or {}).get("clips", [])}
     feature_clips: list[PromoClip] = []
-    trailer_files = promo_files(trailers_folder, trailer_extensions) if allow_trailers else []
+    folders = [trailers_folder] if isinstance(trailers_folder, Path) else trailers_folder
+    trailer_files = [path for folder in folders for path in promo_files(folder, trailer_extensions)] if allow_trailers else []
     seen_trailers: set[str] = set()
     targets = promotion_targets(schedule, target_show, now)
     feature_id = None
@@ -1093,7 +1111,7 @@ class PlaybackWorker:
                     if target:
                         tz = schedule.get("timezone") or "America/New_York"
                         args = (schedule, target, timestamp_in_timezone(request.now, tz),
-                                Path(config["trailers_folder"]).expanduser(),
+                                trailer_folders(config),
                                 Path(config["welcome_clips_folder"]).expanduser(),
                                 config["promo_extensions"], request.available_seconds,
                                 duration_cache.duration)
@@ -1448,11 +1466,10 @@ def check_readiness(config: Dict[str, Any]) -> int:
         Path(config.get("media_duration_executable", Path(__file__).resolve().parent / "media-duration")).expanduser(),
     )
     promo_assets = 0
-    for label, key, default_folder in (
-        ("Trailer", "trailers_folder", movie_folder / "Trailers"),
-        ("Welcome clip", "welcome_clips_folder", movie_folder / "Welcome Clips"),
-    ):
-        folder = Path(config.get(key, default_folder)).expanduser()
+    folders_to_check = [("Trailer", folder) for folder in trailer_folders(config)]
+    folders_to_check.append(("Welcome clip", Path(config.get(
+        "welcome_clips_folder", movie_folder / "Welcome Clips")).expanduser()))
+    for label, folder in folders_to_check:
         if not folder.is_dir():
             print(f"WARNING: {label} folder is not available: {folder}")
             continue

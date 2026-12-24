@@ -24,6 +24,75 @@ def scheduled(library_id, date, time="20:00:00", **changes):
 
 
 class TrailerPlanningTests(unittest.TestCase):
+    def test_multiple_trailer_folders_sync_and_incomplete_scan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            regular = root / "Trailers"
+            christmas = root / "Trailers Christmas"
+            regular.mkdir()
+            christmas.mkdir()
+            (regular / "[tt0000002] Trailer.mp4").write_bytes(b"regular")
+            (christmas / "[tt0000003] Trailer.mp4").write_bytes(b"christmas")
+            (christmas / "[tt0000002] Duplicate.mp4").write_bytes(b"regular")
+            config = {"movie_folder": str(root), "trailers_folder": str(regular),
+                      "additional_trailers_folders": [str(christmas)],
+                      "promo_extensions": [".mp4"], "player_sync_token": "secret",
+                      "trailer_inventory_url": "https://example.test", "schedule_timeout_seconds": 1}
+            with patch.object(player, "urlopen") as urlopen:
+                urlopen.return_value.__enter__.return_value.status = 200
+                self.assertTrue(player.sync_inventory(config, lambda _: 10))
+                payload = json.loads(urlopen.call_args.args[0].data)
+                self.assertTrue(payload["complete"])
+                self.assertEqual(len(payload["clips"]), 2)
+                config["additional_trailers_folders"] = [str(root)]
+                self.assertTrue(player.sync_inventory(config, lambda _: 10))
+                self.assertEqual(len(json.loads(urlopen.call_args.args[0].data)["clips"]), 2)
+                config["additional_trailers_folders"] = [str(root / "missing")]
+                self.assertFalse(player.sync_inventory(config, lambda _: 10))
+                payload = json.loads(urlopen.call_args.args[0].data)
+                self.assertFalse(payload["complete"])
+                self.assertEqual(len(payload["clips"]), 1)
+                empty = root / "empty"
+                empty.mkdir()
+                config["additional_trailers_folders"] = [str(empty)]
+                self.assertFalse(player.sync_inventory(config, lambda _: 10))
+                self.assertFalse(json.loads(urlopen.call_args.args[0].data)["complete"])
+
+    def test_christmas_trailer_selection_and_movie_search_exclusion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            regular = root / "Trailers"
+            christmas = root / "Trailers Christmas"
+            regular.mkdir()
+            christmas.mkdir()
+            movie = root / "[tt0000002] Movie.mp4"
+            movie.write_bytes(b"feature")
+            trailer = christmas / "[tt0000002] Trailer.mp4"
+            trailer.write_bytes(b"christmas")
+            config = {"movie_folder": str(root), "trailers_folder": str(regular),
+                      "additional_trailers_folders": [str(christmas)],
+                      "recursive_search": True, "media_extensions": [".mp4"]}
+            self.assertEqual(player.find_movie_file(root, "tt0000002", config), movie)
+            target = scheduled("tt0000001", "2026-01-01", "20:00:00",
+                               kidFriendlyTrailersOnly=True)
+            promoted = scheduled("tt0000002", "2026-01-02", "20:00:00")
+            approval = {"clipId": player.clip_identity(trailer), "state": "available",
+                        "disabled": False, "childApproved": True}
+            schedule = {"shows": [target, promoted], "trailerSettings": {"clips": [approval]}}
+            args = (schedule, target, datetime(2026, 1, 1, 19, 0, tzinfo=TZ),
+                    player.trailer_folders(config), root / "Welcome", [".mp4"], 120, lambda _: 60)
+            self.assertEqual([clip.path for clip in player.build_lineup(*args)], [trailer])
+            approval["childApproved"] = False
+            self.assertEqual(player.build_lineup(*args), [])
+
+    def test_invalid_additional_trailer_folders_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            for value in ("Trailers Christmas", [""], [12]):
+                path.write_text(json.dumps({"movie_folder": directory, "additional_trailers_folders": value}))
+                with self.assertRaisesRegex(ValueError, "additional_trailers_folders"):
+                    player.load_config(path)
+
     def test_inventory_missing_or_recursive_scan_failure_is_incomplete(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

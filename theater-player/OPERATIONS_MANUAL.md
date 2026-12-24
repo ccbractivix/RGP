@@ -45,7 +45,12 @@ movies; otherwise the Mac desktop is visible.
 
 The clip folders default to `Trailers` and `Welcome Clips` inside
 `movie_folder`; configure `trailers_folder` or `welcome_clips_folder` to use
-different locations. Supported clip formats default to MP4, M4V, and MOV.
+different locations. Add sibling folders such as `Trailers Christmas` to
+`additional_trailers_folders` in `config.json` to include them in inventory
+and lineups and exclude them from movie-file searches. An inaccessible or
+empty configured trailer folder makes the combined inventory scan incomplete;
+it will not mark unseen files missing and trailers are held until a complete
+scan succeeds. Supported clip formats default to MP4, M4V, and MOV.
 Trailer filenames must contain the movie's IMDb ID, for example
 `[tt1234567] Example Trailer 1.mp4`. Multiple clips can be stored for a title.
 Welcome clip filenames do not need an IMDb ID.

@@ -50,6 +50,9 @@ days. Holiday titles follow the same promotion rules as other movies.
    `schedule_url` points to your deployed `/api/schedule/playback` endpoint and
    `vlc_executable` points to VLC. The trailer and welcome clip folders default
    to `Trailers` and `Welcome Clips` inside `movie_folder`; set
+   `additional_trailers_folders` to a list of any additional trailer folders,
+   such as the sibling `Trailers Christmas` folder. Leave it empty if there are
+   no additional folders. Set
    `overlay_display_name` to the exact projector display name. Set
    `trailer_settings_url` and `trailer_inventory_url` to the backend's player
    endpoints and add the matching `PLAYER_SYNC_TOKEN` value to local

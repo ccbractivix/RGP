@@ -6,6 +6,7 @@
   "player_sync_token": "",
   "movie_folder": "/Users/theater/Movies/Theater",
   "trailers_folder": "/Users/theater/Movies/Theater/Trailers",
+  "additional_trailers_folders": [],
   "welcome_clips_folder": "/Users/theater/Movies/Theater/Welcome Clips",
   "vlc_executable": "/Applications/VLC.app/Contents/MacOS/VLC",
   "overlay_display_name": "27SA2",

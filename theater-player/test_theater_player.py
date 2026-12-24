@@ -48,7 +48,7 @@ class InlineWorker:
                                      Path(self.config["media_duration_executable"]))
         clips = player.build_lineup(
             schedule, target, player.timestamp_in_timezone(value.now, schedule.get("timezone", "America/New_York")),
-            Path(self.config["trailers_folder"]), Path(self.config["welcome_clips_folder"]),
+            player.trailer_folders(self.config), Path(self.config["welcome_clips_folder"]),
             self.config["promo_extensions"], value.available_seconds, cache.duration, set(value.played),
         )
         clips = tuple(
