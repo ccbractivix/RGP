@@ -486,6 +486,23 @@ class TrailerPlanningTests(unittest.TestCase):
         self.assertEqual(budget, 0)
         self.assertFalse(post_show)
 
+    def test_promos_can_start_after_previous_show_finishes_early(self):
+        previous = scheduled("tt0000001", "2026-01-01", "20:00:00")
+        upcoming = scheduled("tt0000002", "2026-01-01", "22:30:00")
+        schedule = {"timezone": "America/New_York", "shows": [previous, upcoming]}
+        now = datetime(2026, 1, 1, 21, 0, tzinfo=TZ)
+        state = {"key": player.show_key(previous), "status": "completed",
+                 "completedAt": now.timestamp() - 10}
+        target, _, budget, _ = player.promotional_context(schedule, state, now)
+        self.assertEqual(target, upcoming)
+        self.assertEqual(budget, 90 * 60)
+        for invalid in (
+            {**state, "key": player.show_key(upcoming)},
+            {**state, "status": "failed"},
+            {**state, "completedAt": now.timestamp() + 10},
+        ):
+            self.assertIsNone(player.promotional_context(schedule, invalid, now)[0])
+
     def test_duration_cache_uses_file_metadata_and_invalidates_changed_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

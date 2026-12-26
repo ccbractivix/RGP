@@ -29,6 +29,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from verified_clip import VerifiedClipServer, load_verified_clip
+from control_room import ControlRoom, runtime_seconds
 
 
 IMDB_RE = re.compile(r"tt\d{7,8}", re.IGNORECASE)
@@ -69,6 +70,22 @@ def load_config(path: Path) -> Dict[str, Any]:
     config.setdefault("trailer_settings_cache_file", str(path.resolve().parent / "trailer-settings.json"))
     config.setdefault("actual_end_times_file", str(path.resolve().parent / "actual-end-times.json"))
     config.setdefault("controlled_media_folder", str(path.resolve().parent / "controlled-media"))
+    config.setdefault("control_room_enabled", False)
+    config.setdefault("control_room_url", "")
+    config.setdefault("control_room_display_name", "")
+    config.setdefault("control_room_executable", str(path.resolve().parent / "control-room"))
+    config.setdefault("control_room_state_file", str(path.resolve().parent / "control-room-state.json"))
+    config.setdefault("control_room_history_file", str(path.resolve().parent / "control-room-history.json"))
+    if type(config["control_room_enabled"]) is not bool:
+        raise ValueError("control_room_enabled must be true or false")
+    if config["control_room_enabled"] and not config["control_room_display_name"]:
+        raise ValueError("Set control_room_display_name before enabling the control room")
+    if config["control_room_enabled"] and (
+        urlsplit(config["control_room_url"]).scheme != "https"
+        or not urlsplit(config["control_room_url"]).hostname
+        or not config["player_sync_token"]
+    ):
+        raise ValueError("Control room requires an HTTPS feed URL and player sync token")
     if not 1 <= int(config["poll_seconds"]) <= 30:
         raise ValueError("poll_seconds must be between 1 and 30")
     if not 1 <= int(config["schedule_timeout_seconds"]) <= 30:
@@ -1280,8 +1297,14 @@ def promotional_context(
             and prev_start.timestamp() < start.timestamp()
         ]
         if same_day_previous:
-            _prev_start, prev_end, _prev_show = same_day_previous[-1]
-            if prev_end is not None and prev_end.timestamp() <= now.timestamp() and delta > 0:
+            _prev_start, prev_end, prev_show = same_day_previous[-1]
+            completed_at = state.get("completedAt")
+            finished = (state.get("status") == "completed"
+                        and state.get("key") == show_key(prev_show)
+                        and isinstance(completed_at, (int, float))
+                        and math.isfinite(completed_at)
+                        and _prev_start.timestamp() <= completed_at <= now.timestamp())
+            if delta > 0 and (finished or (prev_end is not None and prev_end.timestamp() <= now.timestamp())):
                 return show, start, delta, False
         elif 0 < delta <= 15 * 60:
             return show, start, delta, False
@@ -1518,6 +1541,15 @@ def run(config_path: Path) -> int:
 
 
 def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker) -> int:
+    dashboard = ControlRoom(config)
+    try:
+        return run_player_loop(config, state_path, worker, dashboard)
+    finally:
+        dashboard.close()
+
+
+def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker,
+                    dashboard: ControlRoom) -> int:
     check_config(config)
     state = read_state(state_path)
     player = VlcController(config)
@@ -1581,6 +1613,13 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
             if schedule:
                 apply_trailer_settings(schedule, trailer_settings, time.time(),
                                        int(config["schedule_max_age_seconds"]))
+            schedule_fresh = bool(schedule and time.monotonic() - last_success <= int(config["schedule_max_age_seconds"]))
+            dashboard.publish(
+                schedule,
+                time.time() - (time.monotonic() - last_success) if last_success else None,
+                "waiting_for_previous_vlc" if orphan_pid or orphan_promo_pid else
+                "running" if schedule_fresh else "schedule_stale",
+            )
             if orphan_pid:
                 if process_exists(orphan_pid):
                     time.sleep(int(config["poll_seconds"]))
@@ -1597,6 +1636,7 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
                 promo_progress.set_promo(pending_promo_target)
             if player.process and player.process.poll() is not None:
                 result = player.process.returncode
+                dashboard.ended(result, max(0, time.monotonic() - current_started))
                 player.process = None
                 player.close_clip()
                 if current_kind == "movie":
@@ -1643,6 +1683,7 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
                         logging.error("Promo clip exceeded its measured duration by %s seconds; stopping %s",
                                       PROMO_CLIP_GRACE_SECONDS, current_clip.path)
                         player.stop()
+                        dashboard.ended(None, 0, "Promo exceeded the duration-stall limit.")
                         pending_promo_target = current_promo_target
                         current_kind = None
                         current_clip = None
@@ -1670,6 +1711,7 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
                 if not present:
                     logging.warning("Playing show was removed or closed; stopping playback")
                     player.stop()
+                    dashboard.ended(None, 0, "Showing was removed or closed.")
                     state = {"key": current_key, "status": "cancelled"}
                     write_state(state_path, state)
                     current_key = None
@@ -1759,6 +1801,12 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
                     current_kind = "movie"
                     current_started = time.monotonic()
                     current_offset = offset
+                    duration = (source.stop - source.start if source.stop is not None
+                                else runtime_seconds(show.get("runtimeMin")))
+                    dashboard.started(
+                        key, str(show.get("title") or ""), "movie", duration,
+                        0 if source.playlist else offset,
+                    )
                     state = {"key": key, "status": "playing", "offset": offset,
                              "pid": player.process.pid, "promoDelayed": promo_delayed}
                     write_state(state_path, state)
@@ -1815,6 +1863,10 @@ def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker)
                         current_kind = clip.kind
                         current_promo_target = show_key(target_show)
                         current_started = time.monotonic()
+                        dashboard.started(
+                            show_key(target_show), clip.title or clip.path.stem,
+                            clip.kind, clip.duration,
+                        )
                         promo_label = promotion_label_for_clip(clip, schedule.get("timezone") or "America/New_York")
                         overlay.update(up_next, promo_label)
                         wait_for_promo(player.process)

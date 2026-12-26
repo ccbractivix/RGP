@@ -126,8 +126,8 @@ When the movie runtime is known, the card also shows an estimated end based on
 the showtime and runtime. It adjusts if the current clip is expected to delay
 the start; an end after midnight is marked with the number of days later.
 The actual end may differ, especially when using an M3U.
-During a movie trailer, a bottom band shows the promoted title's next showing;
-the lightning alert takes priority over that band.
+During a movie trailer, a lower-left card shows the promoted title's next
+showing; the lightning alert takes priority over that card.
 The overlay must be built and configured for the exact projector display name;
 it does not control where VLC places its video.
 
@@ -145,6 +145,27 @@ for the projector, then run `python3 theater_player.py --config config.json
 --check`. Install clips only during a coordinated maintenance window. Do not
 restart or update the player during a showing. The playback overlay runs as a
 child of the player; the lightning banner remains a separate service.
+
+### Control-room window (experimental)
+
+The optional local window uses the authenticated control-room feed for the
+full daily schedule and local player observations for playback status. Set
+`control_room_enabled`, `control_room_display_name`, and `control_room_url` in
+the private configuration, and use the existing `player_sync_token`. The
+display name must uniquely identify the control screen, not the projector.
+Build and preview it separately on the Mac before enabling it:
+
+```sh
+sh install-control-room.sh
+./control-room --list-displays
+./control-room --test 'EXACT CONTROL DISPLAY NAME'
+```
+
+The dashboard is independent of playback and labels stale schedules. Start
+times mean VLC launch, not confirmation of picture or sound. A VLC exit cannot
+yet establish a normal ending, so completed movies remain unchecked and
+require review. The local history is not a Daily Activity Report. This
+experimental feature needs supervised Mac validation before deployment.
 
 ## Cutting credits short with an M3U
 

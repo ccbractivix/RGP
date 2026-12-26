@@ -162,20 +162,39 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         }
         let margin = max(24, frame.width * 0.025)
         let topMargin = max(24, frame.height * 0.04)
-        let cardHeight = max(180, frame.height * 0.22)
-        let cardWidth = frame.width * 0.33
-        let top = frame.height - topMargin
-        card?.frame = NSRect(x: margin, y: top - cardHeight, width: cardWidth, height: cardHeight)
+        let inset: CGFloat = 16
+        let posterHeight: CGFloat = 180
+        let posterWidth: CGFloat = 122
+        let hasPoster = posterView?.image != nil
+        let textX = hasPoster ? inset * 2 + posterWidth : inset
+        let maxTextWidth = max(1, frame.width * 0.60 - textX - inset)
+        showtimeLabel?.font = NSFont.systemFont(ofSize: 21, weight: .medium)
+        let labels = [heading, titleLabel, showtimeLabel, countdownLabel].compactMap { $0 }
+        let naturalWidth = labels.map { label in
+            (label.stringValue as NSString).size(withAttributes: [.font: label.font!]).width
+        }.max() ?? 0
+        let textWidth = min(maxTextWidth, ceil(naturalWidth) + 4)
+        let titleBounds = ((titleLabel?.stringValue ?? "") as NSString).boundingRect(
+            with: NSSize(width: textWidth, height: 10000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: titleLabel!.font!]
+        )
+        let titleHeight = min(68, max(34, ceil(titleBounds.height) + 4))
+        let textHeight = 24 + 6 + titleHeight + 8 + 27 + 6 + 30
+        let cardHeight = max(textHeight, hasPoster ? posterHeight : 0) + inset * 2
+        let cardWidth = textX + textWidth + inset
+        card?.frame = NSRect(x: margin, y: frame.height - topMargin - cardHeight,
+                             width: cardWidth, height: cardHeight)
         card?.isHidden = upNext == nil
-        let inset = max(12, cardHeight * 0.07)
-        let posterWidth = (cardHeight - inset * 2) * 0.68
-        posterView?.frame = NSRect(x: inset, y: inset, width: posterWidth, height: cardHeight - inset * 2)
-        posterView?.isHidden = posterView?.image == nil
-        let textX = posterView?.image == nil ? inset : inset * 2 + posterWidth
-        let textWidth = max(0, cardWidth - textX - inset)
-        heading?.frame = NSRect(x: textX, y: cardHeight * 0.78, width: textWidth, height: cardHeight * 0.16)
-        titleLabel?.frame = NSRect(x: textX, y: cardHeight * 0.42, width: textWidth, height: cardHeight * 0.34)
-        showtimeLabel?.frame = NSRect(x: textX, y: cardHeight * 0.24, width: textWidth, height: cardHeight * 0.16)
+        posterView?.frame = NSRect(x: inset, y: cardHeight - inset - posterHeight,
+                                   width: posterWidth, height: posterHeight)
+        posterView?.isHidden = !hasPoster
+        var textTop = cardHeight - inset
+        heading?.frame = NSRect(x: textX, y: textTop - 24, width: textWidth, height: 24)
+        textTop -= 30
+        titleLabel?.frame = NSRect(x: textX, y: textTop - titleHeight, width: textWidth, height: titleHeight)
+        textTop -= titleHeight + 8
+        showtimeLabel?.frame = NSRect(x: textX, y: textTop - 27, width: textWidth, height: 27)
         if let label = showtimeLabel {
             var size: CGFloat = 21
             var font = NSFont.systemFont(ofSize: size, weight: .medium)
@@ -185,16 +204,20 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
             }
             label.font = font
         }
-        countdownLabel?.frame = NSRect(x: textX, y: cardHeight * 0.06, width: textWidth, height: cardHeight * 0.16)
-        let bandHeight = frame.height * 0.125
-        promoBand?.frame = NSRect(x: 0, y: 0, width: frame.width, height: bandHeight)
-        promoBand?.isHidden = !showPromo
-        promoTitleLabel?.frame = NSRect(x: margin, y: bandHeight * 0.51,
-                                        width: frame.width - margin * 2, height: bandHeight * 0.40)
-        promoShowingLabel?.frame = NSRect(x: margin, y: bandHeight * 0.09,
-                                          width: frame.width - margin * 2, height: bandHeight * 0.40)
+        textTop -= 33
+        countdownLabel?.frame = NSRect(x: textX, y: textTop - 30, width: textWidth, height: 30)
         promoTitleLabel?.stringValue = promo?.title ?? ""
         promoShowingLabel?.stringValue = promo?.showing ?? ""
+        let promoLabels = [promoTitleLabel, promoShowingLabel].compactMap { $0 }
+        let promoTextWidth = promoLabels.map { label in
+            (label.stringValue as NSString).size(withAttributes: [.font: label.font!]).width
+        }.max() ?? 0
+        let promoWidth = min(frame.width - margin * 2, ceil(promoTextWidth) + inset * 2 + 4)
+        let bandHeight: CGFloat = 96
+        promoBand?.frame = NSRect(x: margin, y: margin, width: promoWidth, height: bandHeight)
+        promoBand?.isHidden = !showPromo
+        promoTitleLabel?.frame = NSRect(x: inset, y: 51, width: promoWidth - inset * 2, height: 36)
+        promoShowingLabel?.frame = NSRect(x: inset, y: 12, width: promoWidth - inset * 2, height: 34)
         window?.setFrame(frame, display: true)
         if window?.isVisible == false { window?.orderFrontRegardless() }
     }
@@ -226,13 +249,12 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         let band = NSView()
         band.wantsLayer = true
         band.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        promoTitleLabel = makeLabel(size: 28, weight: .bold)
+        band.layer?.cornerRadius = 10
+        promoTitleLabel = makeLabel(size: 32, weight: .bold)
         if let font = promoTitleLabel?.font {
             promoTitleLabel?.font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
         }
-        promoShowingLabel = makeLabel(size: 24, weight: .regular)
-        promoTitleLabel?.alignment = .center
-        promoShowingLabel?.alignment = .center
+        promoShowingLabel = makeLabel(size: 28, weight: .regular)
         band.addSubview(promoTitleLabel!)
         band.addSubview(promoShowingLabel!)
         promoBand = band
