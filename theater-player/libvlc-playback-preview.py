@@ -107,11 +107,14 @@ def main():
             raise RuntimeError("LibVLC refused to start playback")
         deadline = time.monotonic() + (args.stop - args.start) + 60
         interrupt_at = None
+        end_deadline = None
         while time.monotonic() < deadline:
             if requested_stop or (interrupt_at is not None and time.monotonic() >= interrupt_at):
                 observer.observe("interrupted")
                 stop(player)
                 print("Observed: interrupted", flush=True)
+                break
+            if end_deadline is not None and time.monotonic() >= end_deadline:
                 break
             try:
                 event = events.get(timeout=0.1)
@@ -121,7 +124,9 @@ def main():
             print(f"Observed: {event}", flush=True)
             if event == "playing" and args.interrupt_after is not None and interrupt_at is None:
                 interrupt_at = time.monotonic() + args.interrupt_after
-            if event in ("end", "error", "stopped"):
+            if event == "end":
+                end_deadline = time.monotonic() + 1
+            elif event in ("error", "stopped"):
                 break
         else:
             raise RuntimeError("Timed out waiting for playback")

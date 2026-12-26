@@ -44,16 +44,17 @@ class PreviewTests(unittest.TestCase):
         return result, output.getvalue(), library
 
     def test_playing_then_end_reports_only_observed_end(self):
-        result, output, library = self.run_preview([0x104, 0x109])
+        result, output, library = self.run_preview([0x104, 0x109, 0x106])
         self.assertEqual(result, 0)
         self.assertIn("Observed natural end: True", output)
         self.assertIn("no shutdown is performed", output)
         library.libvlc_media_player_stop.assert_called()
 
     def test_stopped_or_error_does_not_report_natural_end(self):
-        for event, expected in ((0x106, 0), (0x10A, 1)):
-            with self.subTest(event=event):
-                result, output, _ = self.run_preview([0x104, event])
+        for events, expected in (([0x104, 0x106], 0), ([0x104, 0x10A], 1),
+                                 ([0x104, 0x109, 0x10A], 1)):
+            with self.subTest(events=events):
+                result, output, _ = self.run_preview(events)
                 self.assertEqual(result, expected)
                 self.assertIn("Observed natural end: False", output)
 
