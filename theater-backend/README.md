@@ -77,4 +77,16 @@ settings endpoint is not public. Do not commit the token. Local metadata is
 retained for up to the player's schedule freshness limit, and unknown clips
 remain ineligible when no known settings are available.
 
+The authenticated `GET /api/player/control-room?date=YYYY-MM-DD` feed returns
+all scheduled entries and closure information for the requested theater-local
+date and the preceding date. Omitting `date` selects today in
+`America/New_York`. Each entry includes its original local start date/time,
+title, type, nullable runtime, schedule ID and library ID; use date, local start
+time and library ID together as the durable showing identity. Successful empty
+days return `entries: []` and `closure: null`; database errors remain errors,
+not empty schedules. Responses include a UTC `generatedAt` and use
+`Cache-Control: no-store`. This endpoint does not alter the movie-only
+`/api/schedule/playback` contract. On poll failures, the player should retain
+its last good response but clearly mark it stale or unavailable.
+
 Run the focused backend tests with `npm test`.

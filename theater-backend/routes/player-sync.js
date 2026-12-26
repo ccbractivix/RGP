@@ -2,6 +2,8 @@
 const crypto = require('crypto');
 const express = require('express');
 const db = require('../db/db');
+const { getRange, getClosures } = require('../services/schedule-data');
+const { TIMEZONE, addCalendarDays, isValidDate, localDate } = require('../services/manager-dashboard');
 const router = express.Router();
 
 function authenticate(req, res, next) {
@@ -50,6 +52,52 @@ router.get('/trailer-settings', async (_req, res) => {
   } catch (error) {
     console.error('[player-sync] Settings read failed:', error);
     return res.status(500).json({ error: 'Failed to load trailer settings' });
+  }
+});
+
+router.get('/control-room', async (req, res) => {
+  const now = new Date();
+  const date = req.query.date === undefined ? localDate(now) : req.query.date;
+  if (!isValidDate(date)) {
+    return res.status(400).json({ error: 'Date must be a real YYYY-MM-DD calendar date.' });
+  }
+
+  const previousDate = addCalendarDays(date, -1);
+  try {
+    const [rows, closures] = await Promise.all([
+      getRange(previousDate, date),
+      getClosures(previousDate, date),
+    ]);
+    const entriesFor = (entryDate) => rows
+      .filter(row => String(row.date).slice(0, 10) === entryDate)
+      .map(row => ({
+        scheduleId: String(row.id),
+        libraryId: row.library_id,
+        startDate: entryDate,
+        startTime: String(row.start_time).slice(0, 8),
+        title: row.title,
+        type: row.type,
+        runtimeMin: Number.isFinite(Number(row.runtime_min)) && Number(row.runtime_min) > 0
+          ? Number(row.runtime_min)
+          : null,
+      }));
+    const closureFor = (entryDate) => closures[entryDate] || null;
+
+    return res.json({
+      generatedAt: new Date().toISOString(),
+      timezone: TIMEZONE,
+      date,
+      closure: closureFor(date),
+      entries: entriesFor(date),
+      previousDay: {
+        date: previousDate,
+        closure: closureFor(previousDate),
+        entries: entriesFor(previousDate),
+      },
+    });
+  } catch (error) {
+    console.error('[player-sync] Control room read failed:', error);
+    return res.status(500).json({ error: 'Failed to load control room schedule' });
   }
 });
 
