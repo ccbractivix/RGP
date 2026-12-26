@@ -14,8 +14,8 @@ trailer labels use a native macOS overlay on the configured projector display.
 A separate lightning overlay requires the updated amenities backend and
 supervised Mac testing. The player does **not** manage projector selection for
 VLC, remote controls, backups, downloads, email, iMessage, or power-on.
-Experimental shutdown is disabled by default and requires supervised Mac
-testing; it is not ready for unattended use. The readiness check does not inspect codecs or verify
+Experimental observed playback and shutdown are blocked after a Mac test
+exposed an undetected video-output failure. The readiness check does not inspect codecs or verify
 that sound and picture reach the audience.
 
 The optional camera snapshot feature is experimental and disabled by default.

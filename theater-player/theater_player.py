@@ -88,8 +88,8 @@ def load_config(path: Path) -> Dict[str, Any]:
     for key in ("experimental_observed_movies", "experimental_shutdown_enabled"):
         if type(config[key]) is not bool:
             raise ValueError(f"{key} must be true or false")
-    if config["experimental_shutdown_enabled"] and not config["experimental_observed_movies"]:
-        raise ValueError("Experimental shutdown requires observed movie playback")
+    if config["experimental_observed_movies"] or config["experimental_shutdown_enabled"]:
+        raise ValueError("Experimental observed playback and shutdown are disabled: video output is not verified")
     if type(config["camera_enabled"]) is not bool:
         raise ValueError("camera_enabled must be true or false")
     if config["camera_enabled"]:

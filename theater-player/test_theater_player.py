@@ -609,6 +609,17 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(args[2:], ["/movies/movie.mkv", "--start", "12.5", "--stop", "90", "--fullscreen"])
         self.assertTrue(controller.observed_movie)
 
+    def test_unsafe_experimental_playback_and_shutdown_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            for enabled in ({"experimental_observed_movies": True},
+                            {"experimental_shutdown_enabled": True},
+                            {"experimental_observed_movies": True, "experimental_shutdown_enabled": True}):
+                with self.subTest(enabled=enabled):
+                    path.write_text(json.dumps({"movie_folder": directory, **enabled}))
+                    with self.assertRaisesRegex(ValueError, "disabled: video output is not verified"):
+                        player.load_config(path)
+
     def test_playlist_preferred_over_movies_and_relative_path_is_resolved(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

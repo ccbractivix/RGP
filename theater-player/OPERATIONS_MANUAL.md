@@ -270,19 +270,17 @@ coordinated rollout.
 
 ### Experimental automatic shutdown
 
-The test branch can use a separate LibVLC movie process to observe playback
-events. This replaces the normal VLC movie path **only** when
-`experimental_observed_movies` is true. Both that option and
-`experimental_shutdown_enabled` are false by default; enabling shutdown
-requires both. Do not enable either on the live installation without an agreed
-maintenance window. The helper has not yet been validated for scheduled
-movies, display placement, surround audio, M3U ranges or interruption on the
-theater Mac.
+**Disabled:** A supervised Mac test showed the experimental LibVLC helper
+reporting a verified end while video output failed. The player rejects
+`experimental_observed_movies` and `experimental_shutdown_enabled` when
+either is true. Do not use the helper for scheduled movies or shutdown;
+its completion result cannot establish that the audience saw the film.
+Both settings must remain false until a corrected implementation is tested.
 
-In the experimental mode, a played/end event sequence is required. A stop,
+The disabled prototype required a played/end event sequence. A stop,
 error, pause, detected seek, missing duration or unexpectedly short playback
 prevents verified completion; this is conservative telemetry, not proof of
-file integrity or audible and visible playback. A manual stop is not retried.
+file integrity or audible and visible playback. A manual stop was not retried.
 An uncertain end is recorded for review and cannot trigger shutdown. After an
 observed end, the player waits at least five minutes, then checks a newly
 fetched schedule against the current player feed and a recognized daily
@@ -298,7 +296,8 @@ For a **read-only** check while the intended showing is in the state file:
 python3 shutdown_preflight.py --config /path/to/test/config.json
 ```
 
-This only checks the schedule and power-on interpretation. It does not test
+This only checks the schedule and power-on interpretation. It does not enable
+shutdown or test
 completion, detect every other application, grant Automation permission, or
 turn the Mac off. The actual request uses macOS System Events; the logged-in
 account may need an Automation permission grant, and macOS may deny, delay, or
