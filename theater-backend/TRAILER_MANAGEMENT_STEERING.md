@@ -2,22 +2,42 @@
 
 ## Status and scope
 
-This is a planning document, not a description of deployed features. The
-trailer plan below preserves the owner decisions and open questions from
+This steering document preserves the trailer plan, owner decisions and open
+questions from
 `theater-backend/TRAILER_MANAGEMENT_STEERING.md` on
 `copilot/theater-trailers`. The manager dashboard is an additional,
 mobile-friendly, read-only schedule view; trailer management should not block it.
-Verify branch and deployment state before implementation.
+The backend dashboard and trailer-management changes are deployed on `main`
+at commit `342b814b`. The player control-room feed described below is the
+backend portion of a new integration; player-side consumption and coordinated
+deployment/testing are still pending.
 
-**Implementation handoff:** Dashboard and trailer changes are in the local
-working tree, not deployed. Trailer and welcome-clip playback are disabled
-until VLC can open verified media without a replacement race; seven player tests
-are skipped pending that work. Do not deploy the player for unattended
-operation. Verify playback and timing on the theater Mac after fixing it.
-The playback fixes belong in `theater-player/theater_player.py`. Configure
-the same private secret as backend environment variable `PLAYER_SYNC_TOKEN`
-and as `player_sync_token` in the Mac player's private `config.json`; never
-commit or share it. The owner is available for supervised testing at any time.
+**Player safety:** The player branch re-enables promo playback with verified
+media, but playback and timing still require coordinated validation with VLC
+on the theater Mac before unattended operation. Configure the same private
+secret as backend environment variable `PLAYER_SYNC_TOKEN` and as
+`player_sync_token` in the Mac player's private `config.json`; never commit or
+share it.
+
+### Player control-room handoff
+
+The player agent approved a read-only contract using the existing player
+Bearer token. `GET /api/player/control-room?date=YYYY-MM-DD` returns that
+theater-local date plus the previous date, each with original-local-date
+entries and closure type/reopening information. Omitting the date selects
+today in `America/New_York`. Entries include `scheduleId` for reference, but
+the durable showing key is date, local start time and library ID. The response
+includes an unambiguous UTC `generatedAt`, explicit empty arrays/null closures
+for successfully loaded empty days, and `Cache-Control: no-store`. Errors must
+not be represented as empty schedules; the player should retain its last good
+response while visibly marking it stale or unavailable. The existing
+`/api/schedule/playback` movie list remains unchanged.
+
+The backend endpoint is implemented on the control-room integration branch;
+merge and deploy it before the player agent integrates against the route.
+Tests cover authentication, empty results, closures, overnight identity,
+invalid dates and database failures. Coordinate an end-to-end poll and
+supervised Mac/VLC test before relying on it.
 
 ### Existing foundations
 
