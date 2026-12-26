@@ -53,7 +53,7 @@ def schedule_allows_shutdown(schedule: dict, showing_key: str, now: float,
         if not isinstance(shows, list) or type(future_days) is not int or future_days < 1:
             raise ValueError("Invalid playback feed")
         local_today = datetime.fromtimestamp(now, zone).date()
-        covered_until = datetime.fromtimestamp(next_power_on + 900, zone).date()
+        covered_until = datetime.fromtimestamp(next_power_on + 1800, zone).date()
         if covered_until > local_today + timedelta(days=future_days):
             return False, "Next power-on is outside the schedule window"
         entries = []
@@ -89,7 +89,7 @@ def schedule_allows_shutdown(schedule: dict, showing_key: str, now: float,
                 continue
             if date == target_date and start >= target_start:
                 return False, "A later or overlapping showing is scheduled that day"
-            if target_start <= start < next_power_on + 900:
+            if target_start <= start < next_power_on + 1800:
                 return False, "Another showing may be affected before the next power-on"
         return True, "Schedule permits shutdown"
     except (ValueError, KeyError, TypeError, OverflowError, OSError):

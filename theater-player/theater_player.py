@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 from verified_clip import VerifiedClipServer, load_verified_clip
 from control_room import ControlRoom, runtime_seconds
 from camera_snapshots import CameraSnapshots
+from shutdown_runtime import check_shutdown, other_vlc_running, read_power_schedule, request_power_off
 
 
 IMDB_RE = re.compile(r"tt\d{7,8}", re.IGNORECASE)
@@ -82,6 +83,13 @@ def load_config(path: Path) -> Dict[str, Any]:
     config.setdefault("camera_capture_executable", str(path.resolve().parent / "Theater Camera.app/Contents/MacOS/camera-capture"))
     config.setdefault("camera_timezone", "America/New_York")
     config.setdefault("camera_upload_url", "")
+    config.setdefault("experimental_observed_movies", False)
+    config.setdefault("experimental_shutdown_enabled", False)
+    for key in ("experimental_observed_movies", "experimental_shutdown_enabled"):
+        if type(config[key]) is not bool:
+            raise ValueError(f"{key} must be true or false")
+    if config["experimental_shutdown_enabled"] and not config["experimental_observed_movies"]:
+        raise ValueError("Experimental shutdown requires observed movie playback")
     if type(config["camera_enabled"]) is not bool:
         raise ValueError("camera_enabled must be true or false")
     if config["camera_enabled"]:
@@ -1341,6 +1349,7 @@ class VlcController:
         self.config = config
         self.process: Optional[subprocess.Popen] = None
         self.clip_server: Optional[VerifiedClipServer] = None
+        self.observed_movie = False
 
     def close_clip(self) -> None:
         if self.clip_server:
@@ -1356,10 +1365,23 @@ class VlcController:
                 self.process.kill()
                 self.process.wait()
         self.process = None
+        self.observed_movie = False
         self.close_clip()
 
     def play(self, source: PlaybackSource, offset: int = 0) -> None:
         self.stop()
+        if self.config.get("experimental_observed_movies"):
+            helper = Path(__file__).with_name("observed_movie.py")
+            start = source.start if source.playlist else offset
+            args = [sys.executable, str(helper), str(source.media), "--start", str(start)]
+            if source.stop is not None:
+                args.extend(["--stop", str(source.stop)])
+            if self.config["fullscreen"]:
+                args.append("--fullscreen")
+            self.process = subprocess.Popen(args)
+            self.observed_movie = True
+            logging.info("Starting experimentally observed movie: %s", source.media)
+            return
         args = [str(Path(self.config["vlc_executable"]).expanduser())]
         if self.config["fullscreen"]:
             args.append("--fullscreen")
@@ -1468,6 +1490,11 @@ def check_config(config: Dict[str, Any]) -> None:
         raise ValueError(f"Movie folder is not available: {folder}")
     if not vlc.is_file() or not os.access(vlc, os.X_OK):
         raise ValueError(f"VLC executable is not available: {vlc}")
+    if config.get("experimental_observed_movies"):
+        library = vlc.parent / "lib" / "libvlc.dylib"
+        if (vlc != Path("/Applications/VLC.app/Contents/MacOS/VLC")
+                or not library.is_file() or not Path(__file__).with_name("observed_movie.py").is_file()):
+            raise ValueError("Experimental movie observer or VLC library is unavailable")
 
 
 def check_readiness(config: Dict[str, Any]) -> int:
@@ -1600,6 +1627,9 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
     schedule: Optional[Dict[str, Any]] = None
     last_success = 0.0
     trailer_settings: Dict[str, Any] = {}
+    shutdown_candidate = None
+    shutdown_check_at = 0.0
+    shutdown_attempted = False
 
     def shutdown(_signum: int, _frame: Any) -> None:
         logging.info("Shutdown requested")
@@ -1660,16 +1690,30 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
                 promo_progress.set_promo(pending_promo_target)
             if player.process and player.process.poll() is not None:
                 result = player.process.returncode
+                observed_end = current_kind == "movie" and player.observed_movie and result == 0
                 dashboard.ended(result, max(0, time.monotonic() - current_started))
                 player.process = None
                 player.close_clip()
                 if current_kind == "movie":
-                    if result == 0:
-                        logging.info("VLC finished %s", current_key)
+                    if result == 0 or (player.observed_movie and result == 3):
+                        if observed_end:
+                            logging.info("Movie end observed for %s", current_key)
+                        else:
+                            logging.warning("Movie exited without verified completion: %s", current_key)
                         completed_at = time.time()
+                        if observed_end and config.get("experimental_shutdown_enabled"):
+                            shutdown_candidate = (current_key, time.monotonic())
+                            shutdown_check_at = time.monotonic() + 300
+                            logging.info("Observed movie end; shutdown preflight begins in five minutes")
                         actual_end_times[current_key] = completed_at
                         write_state(actual_end_path, actual_end_times)
                         state = {"key": current_key, "status": "completed", "completedAt": completed_at}
+                        current_key = None
+                        retries = 0
+                        write_state(state_path, state)
+                    elif player.observed_movie and result == 2:
+                        logging.warning("Movie stopped before verified completion: %s", current_key)
+                        state = {"key": current_key, "status": "cancelled"}
                         current_key = None
                         retries = 0
                         write_state(state_path, state)
@@ -1822,6 +1866,7 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
                         # At-most-once takes priority over automatically replaying after a crash.
                         write_state(unknown_starts_path, unknown_starts)
                     player.play(source, offset)
+                    shutdown_candidate = None
                     pending_promo_target = None
                     current_key = key
                     current_kind = "movie"
@@ -1844,6 +1889,33 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
                     overlay.update()
                     time.sleep(int(config["poll_seconds"]))
                     continue
+
+            if (shutdown_candidate and not shutdown_attempted and not player.process
+                    and time.monotonic() >= shutdown_check_at):
+                shutdown_check_at = time.monotonic() + 30
+                key, ended_monotonic = shutdown_candidate
+                if time.monotonic() - ended_monotonic >= 300:
+                    try:
+                        power_schedule = read_power_schedule()
+                        fresh = fetch_json(config["schedule_url"], int(config["schedule_timeout_seconds"]))
+                        fresh.pop("generatedAt", None)
+                        newest = worker.snapshot
+                        same_feed = newest.schedule_json == json.dumps(fresh, sort_keys=True).encode()
+                        if not same_feed or time.monotonic() - newest.schedule_at > 30:
+                            allowed, reason = False, "Schedule is changing or the player feed is stale"
+                        else:
+                            allowed, reason = check_shutdown(fresh, key, time.time(), power_schedule)
+                        if allowed and other_vlc_running():
+                            allowed, reason = False, "Another VLC or observed movie process is running"
+                        if allowed:
+                            shutdown_attempted = True
+                            shutdown_candidate = None
+                            logging.warning("Shutdown preflight passed; requesting macOS shutdown")
+                            request_power_off()
+                        else:
+                            logging.warning("Shutdown held: %s", reason)
+                    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                        logging.exception("Shutdown preflight or power request failed or was not confirmed")
 
             target_show, _countdown_time, available_seconds, post_show = promotional_context(schedule, state, now)
             up_next = up_next_state(schedule, state, now)

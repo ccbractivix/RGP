@@ -13,8 +13,9 @@ start/stop times as described in the operations manual. Playback countdown and
 trailer labels use a native macOS overlay on the configured projector display.
 A separate lightning overlay requires the updated amenities backend and
 supervised Mac testing. The player does **not** manage projector selection for
-VLC, remote controls, backups, downloads, email, iMessage,
-power-on, or shutdown. The readiness check does not inspect codecs or verify
+VLC, remote controls, backups, downloads, email, iMessage, or power-on.
+Experimental shutdown is disabled by default and requires supervised Mac
+testing; it is not ready for unattended use. The readiness check does not inspect codecs or verify
 that sound and picture reach the audience.
 
 The optional camera snapshot feature is experimental and disabled by default.
@@ -95,7 +96,7 @@ days. Holiday titles follow the same promotion rules as other movies.
 8. Reboot with the drives and projector connected. Verify login, drive mount,
    player status, video placement, audio, and playback. Repeat after a projector
    and decoder power cycle. Scheduled Mac startup must be configured and tested
-   separately; the player does not power the Mac on or off.
+   separately; automatic shutdown is experimental and disabled by default.
 
 `install.sh` creates `~/Library/LaunchAgents/com.rgp.theater-player.plist`
 and creates `config.json` only if it does not already exist. Re-run it after

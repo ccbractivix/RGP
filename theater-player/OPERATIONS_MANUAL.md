@@ -237,8 +237,9 @@ VLC error, it attempts to resume near its last saved position; it estimates
 position from elapsed time, not VLC's actual playhead. It can replay or skip a
 few seconds, and it cannot reliably account for buffering or manual pauses.
 Automatic resume is attempted only until two hours after the scheduled end.
-VLC failures are retried twice per showing, then logged as failed. A normal
-VLC exit is treated as completed, even if a damaged file ended prematurely.
+VLC failures are retried twice per showing, then logged as failed. In the
+default playback mode, a normal VLC exit is treated as completed, even if a
+damaged file ended prematurely.
 If the player itself was killed and its previous VLC process still exists,
 the player waits rather than starting a second movie. It logs the process ID;
 when that process exits, the showing is marked for manual review instead of
@@ -256,17 +257,56 @@ memory for up to six hours (configurable). A running movie can finish even
 after that limit, but no new movie starts without a fresh enough schedule.
 The cache does not survive a player restart. Check the logs and backend if the
 network is unavailable; stale schedules may not reflect last-minute changes.
-The player does not shut down the Mac after the last show; configure Mac power
-on/off separately.
+By default the player does not shut down the Mac. Configure automatic power-on
+separately.
 
 The standalone `libvlc-playback-preview.py` is an experimental, supervised
 video/audio and event-observation tool. It is not integrated into scheduled
 playback, does not verify media integrity or completion, and never invokes
 shutdown. Its video placement, audio, interruptions, and M3U behavior have not
 been validated as a replacement for the existing VLC application. The separate
-shutdown policy module is also experimental and is not connected to the
-player or a power command. Continue using the current player until a coordinated
-rollout.
+shutdown path below is experimental. Continue using the current player until a
+coordinated rollout.
+
+### Experimental automatic shutdown
+
+The test branch can use a separate LibVLC movie process to observe playback
+events. This replaces the normal VLC movie path **only** when
+`experimental_observed_movies` is true. Both that option and
+`experimental_shutdown_enabled` are false by default; enabling shutdown
+requires both. Do not enable either on the live installation without an agreed
+maintenance window. The helper has not yet been validated for scheduled
+movies, display placement, surround audio, M3U ranges or interruption on the
+theater Mac.
+
+In the experimental mode, a played/end event sequence is required. A stop,
+error, pause, detected seek, missing duration or unexpectedly short playback
+prevents verified completion; this is conservative telemetry, not proof of
+file integrity or audible and visible playback. A manual stop is not retried.
+An uncertain end is recorded for review and cannot trigger shutdown. After an
+observed end, the player waits at least five minutes, then checks a newly
+fetched schedule against the current player feed and a recognized daily
+power-on from `pmset -g sched`. It requires the movie to be the last showing
+on its start date, no showing affected before 30 minutes after power-on, and
+no other recognized VLC or observed-movie process. If anything is uncertain,
+the Mac remains on. Restarting the player loses the candidate and does not
+reconstruct it from an old completion.
+
+For a **read-only** check while the intended showing is in the state file:
+
+```sh
+python3 shutdown_preflight.py --config /path/to/test/config.json
+```
+
+This only checks the schedule and power-on interpretation. It does not test
+completion, detect every other application, grant Automation permission, or
+turn the Mac off. The actual request uses macOS System Events; the logged-in
+account may need an Automation permission grant, and macOS may deny, delay, or
+ask to confirm shutdown. A failed or unconfirmed request is not retried.
+Never run two players against the same show or state. Do not use the test
+folder's `install.sh`, `start.sh`, or `stop.sh` while the live player is
+running: they target the live LaunchAgent and the stop script asks VLC to quit.
+Verify the next automatic power-on separately before any supervised power-off.
 
 ## Start, stop, and diagnose
 

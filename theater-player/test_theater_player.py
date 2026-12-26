@@ -598,6 +598,17 @@ class PlayerTests(unittest.TestCase):
         self.assertIn("--start-time=90", args)
         self.assertIn("--audio-language=en", args)
 
+    def test_observed_mode_is_opt_in_and_preserves_playlist_bounds(self):
+        config = {"vlc_executable": "/vlc", "fullscreen": True, "experimental_observed_movies": True}
+        source = player.PlaybackSource(Path("/movies/movie.mkv"), Path("/movies/movie.m3u"), 12.5, 90)
+        with patch.object(player.subprocess, "Popen") as popen:
+            controller = player.VlcController(config)
+            controller.play(source, 42)
+        args = popen.call_args.args[0]
+        self.assertIn("observed_movie.py", args[1])
+        self.assertEqual(args[2:], ["/movies/movie.mkv", "--start", "12.5", "--stop", "90", "--fullscreen"])
+        self.assertTrue(controller.observed_movie)
+
     def test_playlist_preferred_over_movies_and_relative_path_is_resolved(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

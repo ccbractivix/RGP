@@ -10,6 +10,8 @@
   "camera_enabled": false,
   "camera_timezone": "America/New_York",
   "camera_upload_url": "",
+  "experimental_observed_movies": false,
+  "experimental_shutdown_enabled": false,
   "movie_folder": "/Users/theater/Movies/Theater",
   "trailers_folder": "/Users/theater/Movies/Theater/Trailers",
   "additional_trailers_folders": [],
