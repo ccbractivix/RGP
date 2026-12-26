@@ -236,6 +236,15 @@ network is unavailable; stale schedules may not reflect last-minute changes.
 The player does not shut down the Mac after the last show; configure Mac power
 on/off separately.
 
+The standalone `libvlc-playback-preview.py` is an experimental, supervised
+video/audio and event-observation tool. It is not integrated into scheduled
+playback, does not verify media integrity or completion, and never invokes
+shutdown. Its video placement, audio, interruptions, and M3U behavior have not
+been validated as a replacement for the existing VLC application. The separate
+shutdown policy module is also experimental and is not connected to the
+player or a power command. Continue using the current player until a coordinated
+rollout.
+
 ## Start, stop, and diagnose
 
 ### Lightning banner (supervised trial)
