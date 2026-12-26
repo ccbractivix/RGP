@@ -39,6 +39,36 @@ commit or share it. The owner is available for supervised testing at any time.
 
 ## Manager dashboard
 
+### Camera snapshot handoff (proposal; not implemented)
+
+The owner wants the manager dashboard and local control room to show the
+latest theater-camera still. The player captures only while its movie process
+is running, at :05, :20, :35 and :50, and retains local images for 90 days.
+The date, actual capture time and player-owned movie title are burned into
+each image. Process ownership is not proof of picture or sound.
+
+Coordinate the URL and metadata contract with the player before deployment.
+The experimental player currently proposes a raw JPEG `PUT` authenticated by
+the existing player bearer token, up to 2 MiB, with `X-Capture-Slot` as an
+ISO 8601 timestamp including its UTC offset. This is the scheduled slot, not
+the exact capture time; the actual capture time is visible in the image.
+Redirects are refused. A failed upload leaves the local still in place and is
+not retried; a later capture triggers a new upload. This proposal is not a
+deployed endpoint.
+
+The backend should validate auth before consuming a strictly size-bounded
+body, validate JPEG content and timestamp, and atomically replace the single
+latest image and metadata in durable private storage. Reject older uploads
+without replacing newer images, including across restart and daylight-saving
+transitions. Expose it only through the existing authenticated admin session;
+never use a public static directory or public image URL. Send `no-store`
+headers and do not put credentials in logs or URLs. The dashboard should show
+the latest available image, its slot, and clear stale/unavailable status; do
+not imply it is live. Preserve the previous image when an upload fails.
+Test authorization, malformed and oversized images, ordering, replacement,
+session expiration, unavailable/stale states and durable restart behavior.
+No backend changes or live deployment are authorized by this handoff alone.
+
 ### Player control-room handoff (requested; not yet agreed or deployed)
 
 The local Mac control-room window needs the entire theater day, not only

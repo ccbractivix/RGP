@@ -41,6 +41,29 @@ configure subtitles or select a specific screen or sound device. Depending on
 the schedule and available clips, trailers or welcome clips may play between
 movies; otherwise the Mac desktop is visible.
 
+## Experimental camera snapshots
+
+When explicitly enabled, a separate worker attempts snapshots at :05, :20,
+:35 and :50 only while the player owns a running movie VLC process. The
+image is stamped with the actual local date and time and the movie title;
+running VLC alone does not confirm visible or audible playback. A movie
+changing or ending during capture causes the image to be discarded. Missed
+slots are not backfilled. The control-room window displays the latest local
+image with its scheduled capture slot and warns when it is old; it is not a
+live camera feed.
+
+Files in `~/Documents/TheaterPlayer/Snapshots` are retained for 90 days and
+then removed by the worker while the player is running. It only removes its
+own recognized snapshot files; unrelated files are not retained or deleted
+by this feature. Snapshots can contain identifiable people. Restrict access to
+the Mac and its backups, and follow applicable privacy notices and policies.
+Camera failures are logged and do not stop playback. Upload failures leave the
+local snapshot in place; only a newly captured snapshot triggers another upload.
+
+The helper, macOS permission flow and camera hardware remain unverified; do
+not enable this on the live player before supervised testing. The remote
+dashboard and authenticated backend upload are not yet implemented.
+
 ## Trailers, welcome clips, and countdowns
 
 The clip folders default to `Trailers` and `Welcome Clips` inside

@@ -122,6 +122,7 @@ class ControlRoom:
         self.events: queue.Queue = queue.Queue(maxsize=1000)
         self.latest: tuple | None = None
         self.feed: tuple = (None, None, True)
+        self.latest_camera = None
         self.stop_event = threading.Event()
         self.fetch_thread = None
         self.last_publish = 0.0
@@ -155,9 +156,10 @@ class ControlRoom:
             self._enqueue(("ended", (result, elapsed, reason)))
 
     def publish(self, schedule: dict | None, schedule_updated_at: float | None,
-                status: str) -> None:
+                status: str, latest_camera: str | None = None) -> None:
         if self.enabled:
             self.latest = (schedule or {}, schedule_updated_at, status)
+            self.latest_camera = latest_camera
             if time.monotonic() - self.last_publish >= 1:
                 self.last_publish = time.monotonic()
                 self._enqueue(("refresh", None))
@@ -222,6 +224,8 @@ class ControlRoom:
                 state = history.snapshot(schedule, refreshed, "stopped" if event == "stop" else status,
                                          time.time(), *self.feed)
                 state["error"] = error
+                state["cameraEnabled"] = bool(self.config.get("camera_enabled"))
+                state["latestCameraPath"] = self.latest_camera
                 atomic_json(Path(self.config["control_room_state_file"]).expanduser(), state)
                 if event == "stop":
                     return

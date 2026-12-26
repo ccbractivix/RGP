@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 from verified_clip import VerifiedClipServer, load_verified_clip
 from control_room import ControlRoom, runtime_seconds
+from camera_snapshots import CameraSnapshots
 
 
 IMDB_RE = re.compile(r"tt\d{7,8}", re.IGNORECASE)
@@ -76,6 +77,21 @@ def load_config(path: Path) -> Dict[str, Any]:
     config.setdefault("control_room_executable", str(path.resolve().parent / "control-room"))
     config.setdefault("control_room_state_file", str(path.resolve().parent / "control-room-state.json"))
     config.setdefault("control_room_history_file", str(path.resolve().parent / "control-room-history.json"))
+    config.setdefault("camera_enabled", False)
+    config.setdefault("camera_snapshot_folder", str(Path.home() / "Documents/TheaterPlayer/Snapshots"))
+    config.setdefault("camera_capture_executable", str(path.resolve().parent / "Theater Camera.app/Contents/MacOS/camera-capture"))
+    config.setdefault("camera_timezone", "America/New_York")
+    config.setdefault("camera_upload_url", "")
+    if type(config["camera_enabled"]) is not bool:
+        raise ValueError("camera_enabled must be true or false")
+    if config["camera_enabled"]:
+        ZoneInfo(config["camera_timezone"])
+        if config["camera_upload_url"]:
+            camera_url = urlsplit(config["camera_upload_url"])
+            if (camera_url.scheme != "https" or not camera_url.hostname
+                    or camera_url.username or camera_url.password or camera_url.query
+                    or camera_url.fragment or not config["player_sync_token"]):
+                raise ValueError("Camera upload requires a plain HTTPS URL and player sync token")
     if type(config["control_room_enabled"]) is not bool:
         raise ValueError("control_room_enabled must be true or false")
     if config["control_room_enabled"] and not config["control_room_display_name"]:
@@ -1542,14 +1558,17 @@ def run(config_path: Path) -> int:
 
 def run_locked(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker) -> int:
     dashboard = ControlRoom(config)
+    camera = CameraSnapshots(config) if config.get("camera_enabled") else None
     try:
-        return run_player_loop(config, state_path, worker, dashboard)
+        return run_player_loop(config, state_path, worker, dashboard, camera)
     finally:
+        if camera:
+            camera.close()
         dashboard.close()
 
 
 def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWorker,
-                    dashboard: ControlRoom) -> int:
+                    dashboard: ControlRoom, camera: Optional[CameraSnapshots]) -> int:
     check_config(config)
     state = read_state(state_path)
     player = VlcController(config)
@@ -1567,6 +1586,7 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
         logging.error("Previous VLC process %s still exists; waiting to avoid duplicate playback", orphan_pid)
     current_key = None
     current_kind = None
+    current_title = ""
     current_clip: Optional[PromoClip] = None
     current_promo_target: Optional[str] = None
     pending_promo_target: Optional[str] = promo_progress.promo_target
@@ -1614,11 +1634,15 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
                 apply_trailer_settings(schedule, trailer_settings, time.time(),
                                        int(config["schedule_max_age_seconds"]))
             schedule_fresh = bool(schedule and time.monotonic() - last_success <= int(config["schedule_max_age_seconds"]))
+            if camera:
+                camera.set_movie(current_key if current_kind == "movie" else None,
+                                 current_title, player.process)
             dashboard.publish(
                 schedule,
                 time.time() - (time.monotonic() - last_success) if last_success else None,
                 "waiting_for_previous_vlc" if orphan_pid or orphan_promo_pid else
                 "running" if schedule_fresh else "schedule_stale",
+                camera.latest() if camera else None,
             )
             if orphan_pid:
                 if process_exists(orphan_pid):
@@ -1710,6 +1734,8 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
                 present = any(show_key(s) == current_key and eligible(s) for s in schedule["shows"])
                 if not present:
                     logging.warning("Playing show was removed or closed; stopping playback")
+                    if camera:
+                        camera.set_movie(None)
                     player.stop()
                     dashboard.ended(None, 0, "Showing was removed or closed.")
                     state = {"key": current_key, "status": "cancelled"}
@@ -1799,6 +1825,9 @@ def run_player_loop(config: Dict[str, Any], state_path: Path, worker: PlaybackWo
                     pending_promo_target = None
                     current_key = key
                     current_kind = "movie"
+                    current_title = str(show.get("title") or "")
+                    if camera:
+                        camera.set_movie(current_key, current_title, player.process)
                     current_started = time.monotonic()
                     current_offset = offset
                     duration = (source.stop - source.start if source.stop is not None

@@ -31,6 +31,8 @@ struct ControlRoomState: Decodable {
     let current: CurrentPlayback?
     let entries: [DayEntry]
     let error: String?
+    let cameraEnabled: Bool?
+    let latestCameraPath: String?
 }
 
 func durationText(_ seconds: Double?) -> String {
@@ -184,6 +186,32 @@ final class ControlRoomWindow: NSObject, NSApplicationDelegate, NSWindowDelegate
             }
             add("Times are player observations and runtime estimates, not confirmation of picture or sound.",
                 size: 13)
+            if state.cameraEnabled == true {
+                add("LATEST CAMERA SNAPSHOT", size: 21, bold: true)
+                if let path = state.latestCameraPath, let image = NSImage(contentsOfFile: path) {
+                    let filename = URL(fileURLWithPath: path).lastPathComponent
+                    let formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.dateFormat = "'snapshot_'yyyyMMdd'T'HHmmss_Z'.jpg'"
+                    if let slot = formatter.date(from: filename) {
+                        let age = Date().timeIntervalSince(slot)
+                        add("Scheduled capture slot: \(timeText(slot.timeIntervalSince1970, timezone: state.timezone)) - not live",
+                            size: 14, warning: age > 30 * 60 || age < -60)
+                    } else {
+                        add("Snapshot time unavailable - not live", size: 14, warning: true)
+                    }
+                    let view = NSImageView()
+                    view.image = image
+                    view.imageScaling = .scaleProportionallyUpOrDown
+                    stack?.addArrangedSubview(view)
+                    if let stack = stack {
+                        view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
+                        view.heightAnchor.constraint(equalToConstant: 260).isActive = true
+                    }
+                } else {
+                    add("No camera snapshot is available.", warning: true)
+                }
+            }
             add("TODAY'S SCHEDULE", size: 21, bold: true)
             add("Schedule refreshed: \(timeText(state.scheduleUpdatedAt, timezone: state.timezone))", size: 14)
             if state.scheduleStale ?? true {

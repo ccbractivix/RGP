@@ -13,9 +13,14 @@ start/stop times as described in the operations manual. Playback countdown and
 trailer labels use a native macOS overlay on the configured projector display.
 A separate lightning overlay requires the updated amenities backend and
 supervised Mac testing. The player does **not** manage projector selection for
-VLC, remote controls, backups, downloads, camera images, email, iMessage,
+VLC, remote controls, backups, downloads, email, iMessage,
 power-on, or shutdown. The readiness check does not inspect codecs or verify
 that sound and picture reach the audience.
+
+The optional camera snapshot feature is experimental and disabled by default.
+Its native helper and camera permission flow have not yet been verified on the
+theater Mac. The remote manager dashboard requires separate backend work; no
+camera upload endpoint is deployed or assumed here.
 
 Deploy the matching theater-backend changes and configure the private player
 sync token before relying on trailer approvals or inventory. The playback
@@ -97,6 +102,22 @@ and creates `config.json` only if it does not already exist. Re-run it after
 moving the player directory or changing the Python installation, then restart
 the service. The LaunchAgent uses the interactive process type for video
 playback. It does not deploy theater-backend.
+
+## Experimental camera setup
+
+Only in a separate supervised test installation, run `sh install-camera.sh`
+to build `Theater Camera.app`. Set `camera_enabled` to `true`, and ensure
+`camera_timezone` names the theater's IANA time zone. The default local folder
+is `~/Documents/TheaterPlayer/Snapshots`; `camera_snapshot_folder` can change
+it. The Mac must grant camera access, and exactly one video camera must be
+available. Permission persistence, the helper's app identity, image orientation
+and camera behavior still need a real Mac test. Do not disturb live playback
+to perform that test.
+
+Leave `camera_upload_url` empty until the backend contract and deployment are
+agreed and tested. An optional upload requires a plain HTTPS URL and the
+private `player_sync_token`; redirects are refused. See the operations manual
+for retention and privacy details.
 
 See `OPERATIONS_MANUAL.md` in this folder for daily use, recovery, and test
 procedures.
