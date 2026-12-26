@@ -97,7 +97,6 @@ final class TestWindow: NSObject, NSApplicationDelegate {
             playerRelease(moviePlayer)
         }
         if let context = instance { vlcRelease(context) }
-        dlclose(library)
     }
 }
 
