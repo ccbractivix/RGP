@@ -39,6 +39,36 @@ commit or share it. The owner is available for supervised testing at any time.
 
 ## Manager dashboard
 
+### Player control-room handoff (requested; not yet agreed or deployed)
+
+The local Mac control-room window needs the entire theater day, not only
+movies. Coordinate a backward-compatible feed containing each scheduled
+entry's local date and start time, title, type, runtime when known, closure
+status and library identity when available. Nonmovie entries must remain
+separate from the playback `shows` list so they cannot trigger VLC. A
+`dayEntries` array is one proposed shape, not an implemented contract.
+Preserve overnight start-date identity and distinguish unavailable data from an
+empty day. Agree on the transport, authentication and schema before deployment.
+
+The existing manager dashboard is schedule-based; it does not report actual
+player activity. The local window's playback state remains player-owned, and
+neither a remote live-status endpoint nor a Daily Activity Report is currently
+specified or implemented by this handoff. The playback settings and inventory
+endpoints have been reached successfully in prior testing; verify the live
+deployment and integration before relying on them.
+
+Backend action list:
+
+1. Agree with the player agent on the feed's schema, transport, authentication
+   and freshness/error semantics.
+2. Provide the full-day entries and closure information, including stable
+   movie identities, without changing the existing movie playback list.
+3. Cover nonmovies, missing runtime, closures, overnight showings and empty or
+   unavailable days in tests; preserve existing playback API behavior.
+4. Coordinate deployment and integration testing with the player agent. Live
+   playback status and a Daily Activity Report are separate future decisions,
+   not prerequisites for this feed.
+
 ### Purpose and access
 
 Provide a phone-friendly page showing the currently scheduled movie, or the
