@@ -47,7 +47,7 @@ def main():
     detach = function("libvlc_event_detach", None, ptr, ctypes.c_int, CALLBACK, ptr)
     play = function("libvlc_media_player_play", ctypes.c_int, ptr)
     stop = function("libvlc_media_player_stop", None, ptr)
-    options = (ctypes.c_char_p * 2)(b"--no-audio", b"--no-video")
+    options = (ctypes.c_char_p * 1)(b"--no-video")
     instance = new(len(options), options)
     if not instance:
         raise RuntimeError("Could not initialize LibVLC")
@@ -68,6 +68,7 @@ def main():
                 raise RuntimeError("Could not create LibVLC player")
             manager = manager_for(player)
             try:
+                started_at = time.monotonic()
                 for event in EVENT_NAMES:
                     def receive(_event, _context, kind=event):
                         events.put(kind)
@@ -104,7 +105,8 @@ def main():
                     except queue.Empty:
                         pass
                 print(("Interrupted" if interrupted else "Timed endpoint") + ":",
-                      ", ".join(EVENT_NAMES[event] for event in observed), flush=True)
+                      ", ".join(EVENT_NAMES[event] for event in observed),
+                      f"({time.monotonic() - started_at:.1f} seconds)", flush=True)
                 if (END_REACHED in observed) == interrupted:
                     raise RuntimeError("Unexpected end-event behavior; do not rely on this result")
             finally:
