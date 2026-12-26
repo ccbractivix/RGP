@@ -10,6 +10,8 @@ class CompletionObserver:
 
     def observe(self, event: str) -> None:
         if event == "playing":
+            if self.ended:
+                self.interrupted = True
             self.started = True
         elif event == "end":
             if self.started and not self.interrupted and not self.error:

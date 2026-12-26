@@ -36,6 +36,12 @@ class CompletionObserverTests(unittest.TestCase):
             finished.observe(event)
         self.assertTrue(finished.completion_verified())
 
+    def test_playing_again_after_end_invalidates_completion(self):
+        observer = CompletionObserver()
+        for event in ("playing", "end", "playing", "end", "stopped"):
+            observer.observe(event)
+        self.assertFalse(observer.completion_verified())
+
 
 if __name__ == "__main__":
     unittest.main()
