@@ -64,17 +64,17 @@ may finish after showtime; it is stopped only if it exceeds its measured
 duration by two minutes. The scheduled feature then starts. A late M3U feature
 still follows the existing manual-review rule.
 
-The native playback overlay shows an **Up Next** panel in the top-left between
+The native playback overlay shows an **Up Next** panel in the bottom-left between
 movies, over the desktop and clips, with the next movie's title, poster,
 showtime, and countdown. It is hidden overnight after the final movie, and
 appears 15 minutes before the first showing. The countdown updates every second
 without additional schedule requests; if a clip is still playing at showtime,
 it changes to **Starts next!** The panel hides when the movie starts. During
-a movie trailer, a band across the bottom separately shows the promoted
-movie's title and next showing. It may obscure subtitles.
+a movie trailer, a matching bottom-right card shows the promoted movie's
+poster, title and next showing. It may obscure subtitles.
 
-The updated lightning overlay takes priority and hides the trailer band while
-an alert is active. Both native overlays must be updated for this coordination;
+The updated lightning overlay takes priority and hides the trailer card while
+an alert is active, moving Up Next above the banner. Both native overlays must be updated for this coordination;
 the lightning service remains independent. They exchange the display name and
 alert expiry through `~/Library/Caches/RGP/TheaterPlayer/Lightning`. A stale
 state expires automatically, including after a crash. Errors are logged in
@@ -98,12 +98,15 @@ sh install-trailers.sh
 ./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME'
 ```
 
+For a preview with posters in both cards, append a local image path:
+`./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME' '/path/to/poster.jpg'`.
+
 Set `overlay_display_name` in `config.json` to the exact unique name reported
 for the projector, then run `python3 theater_player.py --config config.json
 --check`. In a supervised test, verify a real poster, the one-second countdown,
-the trailer band and the lightning banner together over fullscreen VLC and
+the trailer card and the lightning banner together over fullscreen VLC and
 the desktop, including the transition to **Starts next!** and the feature.
-Confirm the trailer band disappears during the alert and returns afterward.
+Confirm the trailer card disappears during the alert and returns afterward.
 The local overlay test uses a fictional show and does not check the backend or
 poster. Install updates only during a coordinated maintenance window. Do not
 restart or update the player during a showing. The playback overlay runs as a

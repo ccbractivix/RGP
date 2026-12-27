@@ -694,7 +694,12 @@ def promotion_label_for_clip(clip: PromoClip, timezone_name: str) -> Optional[Di
     showing = format_next_show(clip.next_show, timezone_name)
     if not showing:
         return None
-    return {"title": clip.title, "showing": showing}
+    return {
+        "title": clip.title or "",
+        "showing": showing,
+        "libraryId": str(clip.next_show.get("libraryId") or "").lower(),
+        "posterUrl": str(clip.next_show.get("posterUrl") or ""),
+    }
 
 
 class VlcController:

@@ -404,7 +404,8 @@ class PlayerTests(unittest.TestCase):
             }))
             feature = movie(date="2026-12-15", startTime="20:05:00", title="Feature")
             promoted = movie(date="2026-12-16", startTime="20:30:00",
-                             libraryId="tt7654321", title="Promoted")
+                             libraryId="tt7654321", title="Promoted",
+                             posterUrl="https://example.com/promoted.jpg")
             schedule = {"timezone": "America/New_York", "shows": [feature, promoted]}
             before = datetime(2026, 12, 15, 20, 4, 59, tzinfo=TZ)
             after = datetime(2026, 12, 15, 20, 5, 1, tzinfo=TZ)
@@ -432,7 +433,8 @@ class PlayerTests(unittest.TestCase):
             self.assertEqual(update.call_args_list[0].args[1]["title"], "Feature")
             self.assertEqual(update.call_args_list[1].args[1]["title"], "Feature")
             self.assertEqual(update.call_args_list[1].args[2],
-                             {"title": "Promoted", "showing": "Next Showing: Wednesday 8:30 PM"})
+                             {"title": "Promoted", "showing": "Next Showing: Wednesday 8:30 PM",
+                              "libraryId": "tt7654321", "posterUrl": "https://example.com/promoted.jpg"})
             self.assertEqual(update.call_args_list[1].args[1]["startsAt"],
                              datetime(2026, 12, 15, 20, 5, tzinfo=TZ).timestamp())
             self.assertEqual(len(update.call_args_list[-1].args), 1)

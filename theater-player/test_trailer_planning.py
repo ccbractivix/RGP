@@ -94,11 +94,15 @@ class TrailerPlanningTests(unittest.TestCase):
             player.format_next_show(scheduled("tt0000002", "2026-01-02", "15:15:00"), "America/New_York"),
             "Next Showing: Friday 3:15 PM",
         )
-        promoted = scheduled("tt0000002", "2026-01-02", "15:15:00", title="Home Alone")
+        promoted = scheduled("tt0000002", "2026-01-02", "15:15:00", title="Home Alone",
+                             posterUrl="https://example.com/promoted.jpg")
         trailer = player.PromoClip(path=Path("trailer.mp4"), duration=60, kind="trailer",
                                   title="Home Alone", next_show=promoted)
         self.assertEqual(player.promotion_label_for_clip(trailer, "America/New_York"),
-                         {"title": "Home Alone", "showing": "Next Showing: Friday 3:15 PM"})
+                         {"title": "Home Alone", "showing": "Next Showing: Friday 3:15 PM",
+                          "libraryId": "tt0000002", "posterUrl": "https://example.com/promoted.jpg"})
+        promoted.pop("posterUrl")
+        self.assertEqual(player.promotion_label_for_clip(trailer, "America/New_York")["posterUrl"], "")
         welcome = player.PromoClip(path=Path("welcome.mp4"), duration=60, kind="welcome")
         self.assertIsNone(player.promotion_label_for_clip(welcome, "America/New_York"))
 
