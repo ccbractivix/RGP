@@ -41,35 +41,50 @@ movies; otherwise the Mac desktop is visible.
 
 The clip folders default to `Trailers` and `Welcome Clips` inside
 `movie_folder`; configure `trailers_folder` or `welcome_clips_folder` to use
-different locations. Supported clip formats default to MP4, M4V, and MOV.
+different locations. Add extra folders to `additional_trailers_folders`.
+Supported clip formats default to MP4, M4V, and MOV.
 Trailer filenames must contain the movie's IMDb ID, for example
 `[tt1234567] Example Trailer 1.mp4`. Multiple clips can be stored for a title.
 Welcome clip filenames do not need an IMDb ID.
 
-The player promotes a title only before its first scheduled showing in a run.
-A new run starts when the same title has had no showing for at least seven
-calendar days. The promotion window is the next three calendar days, or five
-for a library title marked as a holiday in theater-backend. A promoted title
-must be a future first showing and start within 90 minutes of the upcoming
-movie's scheduled time of day. Do not mark titles as holiday unless they
-should use the longer promotion window.
+The player promotes future showings today and the next six calendar days,
+including repeat and holiday showings. The daily main feature's eligible
+trailer is reserved as the last trailer before other movies when it fits.
+Titles are not promoted before their own showing. After a title's last
+showing of the Monday-Sunday week, promotion pauses for 24 hours or until
+Monday, whichever is earlier. An unknown end remains blocked until determined
+or the week ends.
+
+The backend's Trailer management page receives local inventory and controls
+per-clip approval, disabled status, kid-friendly title restrictions and daily
+main-feature selection. Configure `trailer_settings_url`,
+`trailer_inventory_url`, and the matching `player_sync_token` in the Mac's
+private `config.json`; configure `PLAYER_SYNC_TOKEN` in the backend. Never
+commit or share the token. If settings are missing or stale, trailers are
+withheld; unknown clips are never approved for children. An incomplete or
+empty scan does not mark unreported files missing. An intentionally empty
+folder therefore requires operator reconciliation.
 
 The player reads clip durations with the native `media-duration` helper and
 caches them by file path and modification metadata. The readiness check
-inspects the clips and reports unreadable durations. It assembles a lineup that
-fits before the next show when possible; each trailer and welcome clip plays
-at most once in a gap. Between scheduled movies, it uses the available gap.
-After the final movie of the day, clips may play for up to 15 minutes. A clip
-may finish after showtime; it is stopped only if it exceeds its measured
-duration by two minutes. The scheduled feature then starts. A late M3U feature
-still follows the existing manual-review rule.
+inspects the clips and reports unreadable durations. Trailers start only when
+more than 61 seconds remain. Welcome clips are shuffled and do not repeat
+before a movie until the pool is exhausted. A clip may finish after showtime;
+it is stopped only if it exceeds its measured duration by two minutes. The
+feature, including a late M3U, then starts immediately. After the final movie,
+clips stop until 15 minutes before the next day's first movie.
+
+Before playback, clips are verified against their content identity and served
+to VLC from immutable bytes. Clips must be nonempty and at most 1 GiB.
 
 The native playback overlay shows an **Up Next** panel in the bottom-left between
 movies, over the desktop and clips, with the next movie's title, poster,
 showtime, and countdown. It is hidden overnight after the final movie, and
 appears 15 minutes before the first showing. The countdown updates every second
 without additional schedule requests; if a clip is still playing at showtime,
-it changes to **Starts next!** The panel hides when the movie starts. During
+it changes to **Starts next!** When runtime is known, it also shows an estimated
+end, accounting for an expected clip overrun; actual playback may differ.
+The panel hides when the movie starts. During
 a movie trailer, a matching bottom-right card shows the promoted movie's
 poster, title and next showing. It may obscure subtitles.
 

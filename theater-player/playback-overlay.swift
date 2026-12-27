@@ -5,6 +5,7 @@ struct UpNext: Decodable {
     let title: String
     let showtime: String
     let startsAt: TimeInterval
+    let estimatedEnd: String?
     let libraryId: String
     let posterUrl: String
 }
@@ -100,6 +101,7 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         if testMode {
             let example = UpNext(title: "Example Movie", showtime: "3:15 PM",
                                  startsAt: startTime.timeIntervalSince1970 + 450,
+                                 estimatedEnd: "5:20 PM",
                                  libraryId: "", posterUrl: "")
             render(upNext: example, promo: Promotion(title: "Home Alone",
                                                     showing: "Next Showing: Saturday 3:15 PM",
@@ -168,7 +170,8 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
             }
             heading?.stringValue = "UP NEXT"
             titleLabel?.stringValue = upNext.title
-            showtimeLabel?.stringValue = "Showtime: \(upNext.showtime)"
+            let end = upNext.estimatedEnd.map { ", ends \($0.lowercased())" } ?? ""
+            showtimeLabel?.stringValue = "Showtime: \(upNext.showtime.lowercased())\(end)"
             countdownLabel?.stringValue = countdownText(
                 startsAt: upNext.startsAt, now: Date().timeIntervalSince1970
             )
