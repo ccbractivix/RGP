@@ -199,6 +199,30 @@ on/off separately.
 
 ## Start, stop, and diagnose
 
+### Independent activity log
+
+`activity_log.py` can run as a separate user LaunchAgent without restarting the
+player. It reads `~/TheaterPlayer/logs/launchd.out.log` and the Mac's boot and
+`last` records. Daily text reports are in `~/Documents/TheaterActivity/`.
+On first start it includes earlier events from that calendar day, then follows
+new events and checks for Mac boot/shutdown records. The SQLite database in
+that folder preserves progress across restarts.
+
+Movie, trailer and welcome entries record **launch requests**, not confirmed
+picture or sound. Player stops are recorded when the player logs a shutdown
+request, which does not establish why it stopped. Mac shutdowns come from
+system history and may not appear until the next startup; crashes or power
+loss may not have a shutdown record. Log rotation, missing logs, or limited
+system history can leave gaps. Times are the Mac's local time; system history
+shutdown times have minute precision. The logger is local only and sends no
+alerts. Protect its folder and backups because filenames can identify content.
+Check `logger.err.log` in the same folder for read or reporting failures.
+
+To install from a separate logger directory, put `activity_log.py` and
+`install-activity-log.sh` there and run `sh install-activity-log.sh`. This
+installs only `com.rgp.theater-activity-log`, not the player LaunchAgent.
+The Mac must be logged in for the user LaunchAgent to run.
+
 ### Lightning banner (supervised trial)
 
 The separate lightning overlay watches the amenities backend's main
