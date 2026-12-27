@@ -19,6 +19,8 @@ struct OverlayState: Decodable {
 struct Promotion: Decodable {
     let title: String
     let showing: String
+    let libraryId: String?
+    let posterUrl: String?
 }
 
 struct LightningState: Decodable {
@@ -33,6 +35,13 @@ func isLightningActive(_ state: LightningState, displayName: String, now: TimeIn
 struct CachedPoster: Codable {
     let url: String
     let data: Data
+}
+
+final class PosterSlot {
+    let view = NSImageView()
+    var key = ""
+    var retryAfter = Date.distantPast
+    var loading = false
 }
 
 func countdownText(startsAt: TimeInterval, now: TimeInterval) -> String {
@@ -50,32 +59,33 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
     private let statePath: URL?
     private let displayName: String
     private let testMode: Bool
+    private let testPoster: NSImage?
     private var window: NSWindow?
     private var card: NSView?
     private var heading: NSTextField?
     private var titleLabel: NSTextField?
     private var showtimeLabel: NSTextField?
     private var countdownLabel: NSTextField?
-    private var promoBand: NSView?
+    private var promoCard: NSView?
+    private var promoHeading: NSTextField?
     private var promoTitleLabel: NSTextField?
     private var promoShowingLabel: NSTextField?
-    private var posterView: NSImageView?
+    private let nextPoster = PosterSlot()
+    private let promoPoster = PosterSlot()
     private var timer: Timer?
     private var startTime = Date()
     private var lastDisplayError: String?
-    private var posterKey = ""
-    private var posterRetryAfter = Date.distantPast
-    private var posterLoading = false
     private let posterCache = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Caches/RGP/TheaterPlayer/Posters", isDirectory: true)
     private let lightningDirectory = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Caches/RGP/TheaterPlayer/Lightning", isDirectory: true)
     private var lightningErrors = Set<String>()
 
-    init(statePath: URL?, displayName: String, testMode: Bool = false) {
+    init(statePath: URL?, displayName: String, testMode: Bool = false, testPoster: NSImage? = nil) {
         self.statePath = statePath
         self.displayName = displayName
         self.testMode = testMode
+        self.testPoster = testPoster
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -94,7 +104,8 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
                                  estimatedEnd: "5:20 PM",
                                  libraryId: "", posterUrl: "")
             render(upNext: example, promo: Promotion(title: "Home Alone",
-                                                    showing: "Next Showing: Saturday 3:15 PM"))
+                                                    showing: "Next Showing: Saturday 3:15 PM",
+                                                    libraryId: nil, posterUrl: nil))
             if Date().timeIntervalSince(startTime) >= 20 { NSApp.terminate(nil) }
             return
         }
@@ -132,7 +143,8 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
     }
 
     private func render(upNext: UpNext?, promo: Promotion?) {
-        let showPromo = promo != nil && !lightningActive()
+        let lightning = lightningActive()
+        let showPromo = promo != nil && !lightning
         guard upNext != nil || showPromo else {
             window?.orderOut(nil)
             return
@@ -151,7 +163,11 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         let frame = screen.frame
         if window == nil { makeWindow(frame: frame) }
         if let upNext = upNext {
-            updatePoster(upNext)
+            if testMode {
+                nextPoster.view.image = testPoster
+            } else {
+                updatePoster(libraryId: upNext.libraryId, posterUrl: upNext.posterUrl, slot: nextPoster)
+            }
             heading?.stringValue = "UP NEXT"
             titleLabel?.stringValue = upNext.title
             let end = upNext.estimatedEnd.map { ", ends \($0.lowercased())" } ?? ""
@@ -160,66 +176,87 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
                 startsAt: upNext.startsAt, now: Date().timeIntervalSince1970
             )
         }
-        let margin = max(24, frame.width * 0.025)
-        let topMargin = max(24, frame.height * 0.04)
+        if let promo = promo, showPromo {
+            if testMode {
+                promoPoster.view.image = testPoster
+            } else {
+                updatePoster(libraryId: promo.libraryId ?? "", posterUrl: promo.posterUrl ?? "", slot: promoPoster)
+            }
+            promoHeading?.stringValue = "TRAILER"
+            promoTitleLabel?.stringValue = promo.title
+            promoShowingLabel?.stringValue = promo.showing
+        }
+        let margin = min(max(24, frame.width * 0.025), min(frame.width, frame.height) / 6)
+        let bottomMargin = lightning ? max(80, frame.height * 0.13) + margin : margin
+        let maxWidth = upNext != nil && showPromo
+            ? (frame.width - 3 * margin) / 2
+            : frame.width - 2 * margin
+        card?.isHidden = upNext == nil
+        promoCard?.isHidden = !showPromo
+        if let card = card, let heading = heading, let title = titleLabel,
+           let detail = showtimeLabel, let countdown = countdownLabel, upNext != nil {
+            layoutCard(card, heading: heading, title: title, detail: detail, countdown: countdown,
+                       poster: nextPoster.view, screenWidth: frame.width, maxWidth: maxWidth,
+                       margin: margin, bottomMargin: bottomMargin, rightAligned: false)
+        }
+        if let card = promoCard, let heading = promoHeading, let title = promoTitleLabel,
+           let detail = promoShowingLabel, showPromo {
+            layoutCard(card, heading: heading, title: title, detail: detail, countdown: nil,
+                       poster: promoPoster.view, screenWidth: frame.width, maxWidth: maxWidth,
+                       margin: margin, bottomMargin: bottomMargin, rightAligned: true)
+        }
+        window?.setFrame(frame, display: true)
+        if window?.isVisible == false { window?.orderFrontRegardless() }
+    }
+
+    private func layoutCard(_ card: NSView, heading: NSTextField, title: NSTextField,
+                            detail: NSTextField, countdown: NSTextField?, poster: NSImageView,
+                            screenWidth: CGFloat, maxWidth: CGFloat, margin: CGFloat,
+                            bottomMargin: CGFloat, rightAligned: Bool) {
         let inset: CGFloat = 16
-        let posterHeight: CGFloat = 180
-        let posterWidth: CGFloat = 122
-        let hasPoster = posterView?.image != nil
-        let textX = hasPoster ? inset * 2 + posterWidth : inset
-        let maxTextWidth = max(1, frame.width * 0.60 - textX - inset)
-        showtimeLabel?.font = NSFont.systemFont(ofSize: 21, weight: .medium)
-        let labels = [heading, titleLabel, showtimeLabel, countdownLabel].compactMap { $0 }
+        let hasPoster = poster.image != nil
+        let posterWidth = hasPoster ? min(122, max(0, (maxWidth - 3 * inset) * 0.4)) : 0
+        let posterHeight = posterWidth * 180 / 122
+        let textOffset = hasPoster ? posterWidth + inset : 0
+        let maxTextWidth = max(1, maxWidth - inset * 2 - textOffset)
+        detail.font = NSFont.systemFont(ofSize: 21, weight: .medium)
+        let labels = [heading, title, detail] + (countdown.map { [$0] } ?? [])
         let naturalWidth = labels.map { label in
             (label.stringValue as NSString).size(withAttributes: [.font: label.font!]).width
         }.max() ?? 0
         let textWidth = min(maxTextWidth, ceil(naturalWidth) + 4)
-        let titleBounds = ((titleLabel?.stringValue ?? "") as NSString).boundingRect(
+        let titleBounds = (title.stringValue as NSString).boundingRect(
             with: NSSize(width: textWidth, height: 10000),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: titleLabel!.font!]
+            attributes: [.font: title.font!]
         )
         let titleHeight = min(68, max(34, ceil(titleBounds.height) + 4))
-        let textHeight = 24 + 6 + titleHeight + 8 + 27 + 6 + 30
-        let cardHeight = max(textHeight, hasPoster ? posterHeight : 0) + inset * 2
-        let cardWidth = textX + textWidth + inset
-        card?.frame = NSRect(x: margin, y: frame.height - topMargin - cardHeight,
-                             width: cardWidth, height: cardHeight)
-        card?.isHidden = upNext == nil
-        posterView?.frame = NSRect(x: inset, y: cardHeight - inset - posterHeight,
-                                   width: posterWidth, height: posterHeight)
-        posterView?.isHidden = !hasPoster
+        let textHeight = CGFloat(24 + 6) + titleHeight + 8 + 27 + (countdown == nil ? 0 : 36)
+        let cardHeight = max(textHeight, posterHeight) + inset * 2
+        let cardWidth = inset * 2 + textWidth + textOffset
+        card.frame = NSRect(x: rightAligned ? screenWidth - margin - cardWidth : margin,
+                            y: bottomMargin, width: cardWidth, height: cardHeight)
+        poster.frame = NSRect(x: rightAligned ? cardWidth - inset - posterWidth : inset,
+                              y: cardHeight - inset - posterHeight,
+                              width: posterWidth, height: posterHeight)
+        poster.isHidden = !hasPoster
+        let textX = rightAligned ? inset : inset + textOffset
+        for label in labels { label.alignment = rightAligned ? .right : .left }
         var textTop = cardHeight - inset
-        heading?.frame = NSRect(x: textX, y: textTop - 24, width: textWidth, height: 24)
+        heading.frame = NSRect(x: textX, y: textTop - 24, width: textWidth, height: 24)
         textTop -= 30
-        titleLabel?.frame = NSRect(x: textX, y: textTop - titleHeight, width: textWidth, height: titleHeight)
+        title.frame = NSRect(x: textX, y: textTop - titleHeight, width: textWidth, height: titleHeight)
         textTop -= titleHeight + 8
-        showtimeLabel?.frame = NSRect(x: textX, y: textTop - 27, width: textWidth, height: 27)
-        if let label = showtimeLabel {
-            var size: CGFloat = 21
-            var font = NSFont.systemFont(ofSize: size, weight: .medium)
-            while size > 12 && (label.stringValue as NSString).size(withAttributes: [.font: font]).width > textWidth {
-                size -= 0.5
-                font = NSFont.systemFont(ofSize: size, weight: .medium)
-            }
-            label.font = font
+        detail.frame = NSRect(x: textX, y: textTop - 27, width: textWidth, height: 27)
+        var size: CGFloat = 21
+        var font = NSFont.systemFont(ofSize: size, weight: .medium)
+        while size > 12 && (detail.stringValue as NSString).size(withAttributes: [.font: font]).width > textWidth {
+            size -= 0.5
+            font = NSFont.systemFont(ofSize: size, weight: .medium)
         }
+        detail.font = font
         textTop -= 33
-        countdownLabel?.frame = NSRect(x: textX, y: textTop - 30, width: textWidth, height: 30)
-        promoTitleLabel?.stringValue = promo?.title ?? ""
-        promoShowingLabel?.stringValue = promo?.showing ?? ""
-        let promoLabels = [promoTitleLabel, promoShowingLabel].compactMap { $0 }
-        let promoTextWidth = promoLabels.map { label in
-            (label.stringValue as NSString).size(withAttributes: [.font: label.font!]).width
-        }.max() ?? 0
-        let promoWidth = min(frame.width - margin * 2, ceil(promoTextWidth) + inset * 2 + 4)
-        let bandHeight: CGFloat = 96
-        promoBand?.frame = NSRect(x: margin, y: margin, width: promoWidth, height: bandHeight)
-        promoBand?.isHidden = !showPromo
-        promoTitleLabel?.frame = NSRect(x: inset, y: 51, width: promoWidth - inset * 2, height: 36)
-        promoShowingLabel?.frame = NSRect(x: inset, y: 12, width: promoWidth - inset * 2, height: 34)
-        window?.setFrame(frame, display: true)
-        if window?.isVisible == false { window?.orderFrontRegardless() }
+        countdown?.frame = NSRect(x: textX, y: textTop - 30, width: textWidth, height: 30)
     }
 
     private func makeWindow(frame: NSRect) {
@@ -234,9 +271,8 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         background.wantsLayer = true
         background.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
         background.layer?.cornerRadius = 10
-        let image = NSImageView()
+        let image = nextPoster.view
         image.imageScaling = .scaleProportionallyUpOrDown
-        posterView = image
         heading = makeLabel(size: 20, weight: .semibold)
         titleLabel = makeLabel(size: 28, weight: .bold)
         titleLabel?.maximumNumberOfLines = 2
@@ -246,20 +282,21 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
             background.addSubview(view)
         }
         card = background
-        let band = NSView()
-        band.wantsLayer = true
-        band.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        band.layer?.cornerRadius = 10
-        promoTitleLabel = makeLabel(size: 32, weight: .bold)
-        if let font = promoTitleLabel?.font {
-            promoTitleLabel?.font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+        let promo = NSView()
+        promo.wantsLayer = true
+        promo.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+        promo.layer?.cornerRadius = 10
+        promoPoster.view.imageScaling = .scaleProportionallyUpOrDown
+        promoHeading = makeLabel(size: 20, weight: .semibold)
+        promoTitleLabel = makeLabel(size: 28, weight: .bold)
+        promoTitleLabel?.maximumNumberOfLines = 2
+        promoShowingLabel = makeLabel(size: 21, weight: .medium)
+        for view in [promoPoster.view, promoHeading!, promoTitleLabel!, promoShowingLabel!] as [NSView] {
+            promo.addSubview(view)
         }
-        promoShowingLabel = makeLabel(size: 28, weight: .regular)
-        band.addSubview(promoTitleLabel!)
-        band.addSubview(promoShowingLabel!)
-        promoBand = band
+        promoCard = promo
         panel.contentView?.addSubview(background)
-        panel.contentView?.addSubview(band)
+        panel.contentView?.addSubview(promo)
         window = panel
     }
 
@@ -272,28 +309,28 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
         return label
     }
 
-    private func updatePoster(_ show: UpNext) {
-        let key = show.libraryId + "|" + show.posterUrl
-        if key != posterKey {
-            posterKey = key
-            posterView?.image = nil
-            posterLoading = false
-            posterRetryAfter = .distantPast
+    private func updatePoster(libraryId: String, posterUrl: String, slot: PosterSlot) {
+        let key = libraryId + "|" + posterUrl
+        if key != slot.key {
+            slot.key = key
+            slot.view.image = nil
+            slot.loading = false
+            slot.retryAfter = .distantPast
         }
-        guard posterView?.image == nil, !posterLoading, Date() >= posterRetryAfter,
-              show.libraryId.range(of: "^tt[0-9]{7,8}$", options: .regularExpression) != nil,
-              let url = URL(string: show.posterUrl),
+        guard slot.view.image == nil, !slot.loading, Date() >= slot.retryAfter,
+              libraryId.range(of: "^tt[0-9]{7,8}$", options: .regularExpression) != nil,
+              let url = URL(string: posterUrl),
               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
               url.host != nil else { return }
-        let cacheFile = posterCache.appendingPathComponent(show.libraryId + ".json")
+        let cacheFile = posterCache.appendingPathComponent(libraryId + ".json")
         if let data = try? Data(contentsOf: cacheFile),
            let cached = try? JSONDecoder().decode(CachedPoster.self, from: data),
-           cached.url == show.posterUrl, let image = NSImage(data: cached.data) {
-            posterView?.image = image
+           cached.url == posterUrl, let image = NSImage(data: cached.data) {
+            slot.view.image = image
             return
         }
-        posterLoading = true
-        posterRetryAfter = Date().addingTimeInterval(300)
+        slot.loading = true
+        slot.retryAfter = Date().addingTimeInterval(300)
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
         URLSession.shared.downloadTask(with: request) { [weak self] file, response, error in
@@ -303,23 +340,23 @@ final class PlaybackOverlay: NSObject, NSApplicationDelegate {
                   let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= 8 * 1024 * 1024,
                   let data = try? Data(contentsOf: file), let image = NSImage(data: data) else {
-                NSLog("Unable to load poster for %@: %@", show.libraryId, error?.localizedDescription ?? "invalid response")
+                NSLog("Unable to load poster for %@: %@", libraryId, error?.localizedDescription ?? "invalid response")
                 DispatchQueue.main.async {
-                    if self.posterKey == key { self.posterLoading = false }
+                    if slot.key == key { slot.loading = false }
                 }
                 return
             }
             do {
                 try FileManager.default.createDirectory(at: self.posterCache, withIntermediateDirectories: true)
-                let cached = CachedPoster(url: show.posterUrl, data: data)
+                let cached = CachedPoster(url: posterUrl, data: data)
                 try JSONEncoder().encode(cached).write(to: cacheFile, options: .atomic)
             } catch {
-                NSLog("Unable to cache poster for %@: %@", show.libraryId, error.localizedDescription)
+                NSLog("Unable to cache poster for %@: %@", libraryId, error.localizedDescription)
             }
             DispatchQueue.main.async {
-                if self.posterKey == key {
-                    self.posterView?.image = image
-                    self.posterLoading = false
+                if slot.key == key {
+                    slot.view.image = image
+                    slot.loading = false
                 }
             }
         }.resume()
@@ -340,9 +377,18 @@ if arguments.count == 2 && arguments[1] == "--list-displays" {
     precondition(!isLightningActive(lightning, displayName: "Projector", now: 100))
     precondition(!isLightningActive(lightning, displayName: "Other", now: 99))
     print("Countdown checks passed")
-} else if arguments.count == 3 && arguments[1] == "--test" {
+} else if (arguments.count == 3 || arguments.count == 4) && arguments[1] == "--test" {
     let app = NSApplication.shared
-    let delegate = PlaybackOverlay(statePath: nil, displayName: arguments[2], testMode: true)
+    var poster: NSImage?
+    if arguments.count == 4 {
+        guard let image = NSImage(contentsOfFile: arguments[3]) else {
+            fputs("Unable to load test poster image\n", stderr)
+            exit(1)
+        }
+        poster = image
+    }
+    let delegate = PlaybackOverlay(statePath: nil, displayName: arguments[2], testMode: true,
+                                   testPoster: poster)
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
 } else if arguments.count == 4 && arguments[1] == "--state-file" {
@@ -351,6 +397,6 @@ if arguments.count == 2 && arguments[1] == "--list-displays" {
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
 } else {
-    fputs("Usage: playback-overlay --list-displays | --check-countdown | --test DISPLAY_NAME | --state-file FILE DISPLAY_NAME\n", stderr)
+    fputs("Usage: playback-overlay --list-displays | --check-countdown | --test DISPLAY_NAME [POSTER_FILE] | --state-file FILE DISPLAY_NAME\n", stderr)
     exit(2)
 }

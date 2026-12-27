@@ -329,15 +329,30 @@ class TrailerPlanningTests(unittest.TestCase):
             "Next Showing: Friday 3:15 PM",
         )
 
+    def test_trailer_overlay_uses_promoted_movie_poster(self):
+        show = scheduled("tt0000002:v3", "2026-01-02", "15:15:00",
+                         posterUrl="https://example.com/promoted.jpg")
+        clip = player.PromoClip(path=Path("trailer.mp4"), duration=60, kind="trailer",
+                                title="Promoted movie", next_show=show)
+        self.assertEqual(player.promotion_label_for_clip(clip, "America/New_York"), {
+            "title": "Promoted movie", "showing": "Next Showing: Friday 3:15 PM",
+            "libraryId": "tt0000002", "posterUrl": "https://example.com/promoted.jpg",
+        })
+        show.pop("posterUrl")
+        self.assertEqual(player.promotion_label_for_clip(clip, "America/New_York")["posterUrl"], "")
+        welcome = player.PromoClip(path=Path("welcome.mp4"), duration=60, kind="welcome")
+        self.assertIsNone(player.promotion_label_for_clip(welcome, "America/New_York"))
+
     def test_up_next_over_clip_and_overnight(self):
         first = scheduled("tt0000001", "2026-01-01", "09:00:00")
-        upcoming = scheduled("tt0000002", "2026-01-01", "12:00:00",
+        upcoming = scheduled("tt0000002:v3", "2026-01-01", "12:00:00",
                              title="Next Movie", posterUrl="https://example.com/poster.jpg")
         schedule = {"timezone": "America/New_York", "shows": [first, upcoming]}
         state = {"key": player.show_key(first), "status": "completed"}
         gap = datetime(2026, 1, 1, 10, 0, tzinfo=TZ)
         details = player.up_next_state(schedule, state, gap)
         self.assertEqual(details["title"], "Next Movie")
+        self.assertEqual(details["libraryId"], "tt0000002")
         self.assertEqual(details["posterUrl"], "https://example.com/poster.jpg")
         self.assertEqual(details["estimatedEnd"], "2:00 PM")
         planned_start = datetime(2026, 1, 1, 12, 3, tzinfo=TZ)

@@ -1295,7 +1295,7 @@ def up_next_state(
         "showtime": f"{hour}:{start.strftime('%M %p')}",
         "startsAt": start.timestamp(),
         "estimatedEnd": estimated_end,
-        "libraryId": str(show.get("libraryId") or ""),
+        "libraryId": base_movie_id(show.get("libraryId")),
         "posterUrl": str(show.get("posterUrl") or ""),
     }
 
@@ -1341,7 +1341,12 @@ def promotion_label_for_clip(clip: PromoClip, timezone_name: str) -> Optional[Di
     showing = format_next_show(clip.next_show, timezone_name)
     if not showing:
         return None
-    return {"title": clip.title or "", "showing": showing}
+    return {
+        "title": clip.title or "",
+        "showing": showing,
+        "libraryId": base_movie_id(clip.next_show.get("libraryId")),
+        "posterUrl": str(clip.next_show.get("posterUrl") or ""),
+    }
 
 
 class VlcController:

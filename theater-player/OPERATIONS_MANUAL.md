@@ -149,8 +149,11 @@ When the movie runtime is known, the card also shows an estimated end based on
 the showtime and runtime. It adjusts if the current clip is expected to delay
 the start; an end after midnight is marked with the number of days later.
 The actual end may differ, especially when using an M3U.
-During a movie trailer, a lower-left card shows the promoted title's next
-showing; the lightning alert takes priority over that card.
+The Up Next card sits in the lower-left corner. During a movie trailer, a
+matching card in the lower-right corner shows the promoted title's poster
+when available and its next showing; the lightning alert takes priority over
+that card and moves Up Next above the banner. If a poster is unavailable, the
+card displays its text without it.
 The overlay must be built and configured for the exact projector display name;
 it does not control where VLC places its video.
 
@@ -162,6 +165,9 @@ sh install-trailers.sh
 ./playback-overlay --list-displays
 ./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME'
 ```
+
+For a preview with posters in both cards, append the path to a local image:
+`./playback-overlay --test 'EXACT PROJECTOR DISPLAY NAME' '/path/to/poster.jpg'`.
 
 Set `overlay_display_name` in `config.json` to the exact unique name reported
 for the projector, then run `python3 theater_player.py --config config.json
